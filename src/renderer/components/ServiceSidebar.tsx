@@ -1,0 +1,197 @@
+import { useEffect, useState } from 'react'
+import { Plus, Search, BellOff, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { useStore, useActiveProfile } from '../state/store'
+import { getCatalogEntry } from '../../shared/catalog'
+import ServiceIcon from './ServiceIcon'
+import ContextMenu, { type ContextMenuItem } from './ContextMenu'
+import type { ServiceInstance } from '../../shared/types'
+import { ProfileIcon } from '../profileIcons'
+
+const MIN_WIDTH = 200
+const MAX_WIDTH = 440
+const COLLAPSED_WIDTH = 60
+
+export default function ServiceSidebar(): JSX.Element {
+  const profile = useActiveProfile()
+  const savedWidth = useStore((s) => s.state.settings.sidebarWidth)
+  const collapsed = useStore((s) => s.state.settings.sidebarCollapsed)
+  const unread = useStore((s) => s.unread)
+  const activeInstanceId = useStore((s) => s.activeInstanceId)
+  const setActiveInstance = useStore((s) => s.setActiveInstance)
+  const openAddService = useStore((s) => s.openAddService)
+  const openCommandPalette = useStore((s) => s.openCommandPalette)
+  const setSidebarResizing = useStore((s) => s.setSidebarResizing)
+  const setContextMenuOpen = useStore((s) => s.setContextMenuOpen)
+
+  const [menu, setMenu] = useState<{ x: number; y: number; instance: ServiceInstance } | null>(null)
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [width, setWidth] = useState(savedWidth || 256)
+  const [isResizing, setIsResizing] = useState(false)
+
+  useEffect(() => {
+    if (!isResizing) setWidth(savedWidth || 256)
+  }, [savedWidth, isResizing])
+
+  useEffect(() => {
+    setContextMenuOpen(menu !== null)
+  }, [menu, setContextMenuOpen])
+
+  // El redimensionado usa un overlay a pantalla completa (en vez de escuchar
+  // mousemove/mouseup en window) porque el <webview> corre en su propio proceso: en
+  // cuanto el cursor pasa por encima suyo, esos eventos dejan de llegar a la ventana
+  // principal y el arrastre se queda "pegado". El overlay, al estar por delante en el
+  // apilamiento, intercepta el ratón todo el tiempo mientras se arrastra.
+  function onResizeMove(e: React.MouseEvent): void {
+    const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, e.clientX - 76 /* ancho del riel de perfiles */))
+    setWidth(next)
+  }
+
+  function startResize(): void {
+    setIsResizing(true)
+    setSidebarResizing(true)
+  }
+
+  function endResize(): void {
+    setIsResizing(false)
+    setSidebarResizing(false)
+    setWidth((w) => {
+      window.socialite.updateSettings({ sidebarWidth: w })
+      return w
+    })
+  }
+
+  if (!profile) return <div className="sidebar" />
+
+  const services = [...profile.services].sort((a, b) => a.order - b.order)
+
+  async function reorder(fromId: string, toId: string): Promise<void> {
+    if (!profile || fromId === toId) return
+    const ids = services.map((s) => s.instanceId)
+    const from = ids.indexOf(fromId)
+    const to = ids.indexOf(toId)
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    await window.socialite.reorderServices(profile.id, ids)
+  }
+
+  function openMenuFor(e: React.MouseEvent, instance: ServiceInstance): void {
+    e.preventDefault()
+    setMenu({ x: e.clientX, y: e.clientY, instance })
+  }
+
+  function menuItems(instance: ServiceInstance): ContextMenuItem[] {
+    const entry = getCatalogEntry(instance.catalogId)
+    return [
+      {
+        label: instance.notificationsEnabled ? 'Silenciar notificaciones' : 'Activar notificaciones',
+        onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { notificationsEnabled: !instance.notificationsEnabled })
+      },
+      {
+        label: 'Abrir en el navegador',
+        onClick: () => entry && window.socialite.openExternal(entry.url)
+      },
+      {
+        label: 'Cerrar sesión / borrar datos',
+        onClick: () => {
+          if (entry && confirm(`¿Borrar los datos de sesión de ${entry.name}? Tendrás que iniciar sesión de nuevo.`)) {
+            window.socialite.clearServiceData(profile.id, instance.instanceId, entry.url)
+          }
+        }
+      },
+      {
+        label: 'Quitar de este perfil',
+        danger: true,
+        onClick: () => {
+          if (activeInstanceId === instance.instanceId) setActiveInstance(null)
+          window.socialite.removeService(profile.id, instance.instanceId)
+        }
+      }
+    ]
+  }
+
+  function toggleCollapsed(): void {
+    window.socialite.updateSettings({ sidebarCollapsed: !collapsed })
+  }
+
+  return (
+    <div className={`sidebar${collapsed ? ' collapsed' : ''}`} style={{ width: collapsed ? COLLAPSED_WIDTH : width }}>
+      <div className="sidebar-header">
+        {!collapsed && (
+          <div className="sidebar-profile-name">
+            <ProfileIcon name={profile.icon} size={17} color={profile.color} />
+            <span>{profile.name}</span>
+          </div>
+        )}
+        <button
+          className="toolbar-icon-btn sidebar-collapse-btn"
+          title={collapsed ? 'Expandir panel' : 'Colapsar panel'}
+          onClick={toggleCollapsed}
+        >
+          {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+        </button>
+      </div>
+
+      <button className="sidebar-search" title="Buscar" onClick={() => openCommandPalette(true)}>
+        <Search size={14} />
+        {!collapsed && (
+          <>
+            <span>Buscar</span>
+            <kbd>Ctrl K</kbd>
+          </>
+        )}
+      </button>
+
+      <div className="service-list">
+        {services.map((instance) => {
+          const entry = getCatalogEntry(instance.catalogId)
+          if (!entry) return null
+          const count = unread[instance.instanceId] ?? 0
+          return (
+            <button
+              key={instance.instanceId}
+              draggable
+              onDragStart={() => setDragId(instance.instanceId)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => dragId && reorder(dragId, instance.instanceId)}
+              className={`service-item${instance.instanceId === activeInstanceId ? ' active' : ''}`}
+              title={collapsed ? instance.customName || entry.name : undefined}
+              onClick={() => setActiveInstance(instance.instanceId)}
+              onContextMenu={(e) => openMenuFor(e, instance)}
+            >
+              <span style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>
+                <ServiceIcon service={entry} />
+                {collapsed && count > 0 && <span className="service-badge-dot">{count > 9 ? '9+' : count}</span>}
+              </span>
+              {!collapsed && (
+                <>
+                  <span className="service-name">{instance.customName || entry.name}</span>
+                  {!instance.notificationsEnabled && <BellOff size={13} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />}
+                  {count > 0 && <span className="service-badge">{count > 99 ? '99+' : count}</span>}
+                </>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="sidebar-footer">
+        <button className="btn-add-service" title="Añadir red social" onClick={() => openAddService(true)}>
+          <Plus size={15} />
+          {!collapsed && 'Añadir red social'}
+        </button>
+      </div>
+
+      {!collapsed && <div className="sidebar-resize-handle" onMouseDown={startResize} />}
+
+      {isResizing && (
+        <div
+          className="resize-overlay"
+          onMouseMove={onResizeMove}
+          onMouseUp={endResize}
+          onMouseLeave={endResize}
+        />
+      )}
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.instance)} onClose={() => setMenu(null)} />}
+    </div>
+  )
+}
