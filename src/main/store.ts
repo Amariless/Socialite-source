@@ -52,6 +52,9 @@ function migrate(): void {
   if ('devFolderPath' in settings) {
     store.delete('settings.devFolderPath' as never)
   }
+  if (settings.focusOnNotificationClick === undefined) {
+    store.set('settings.focusOnNotificationClick', DEFAULT_SETTINGS.focusOnNotificationClick)
+  }
   if (settings.externalBrowserPath === undefined) {
     store.set('settings.externalBrowserPath', DEFAULT_SETTINGS.externalBrowserPath)
   }

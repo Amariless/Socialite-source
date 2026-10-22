@@ -4,6 +4,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { existsSync, readFileSync, writeFileSync, unlinkSync, readlinkSync } from 'fs'
 import { spawn } from 'child_process'
+import { rm } from 'fs/promises'
 import { is } from './is'
 import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
@@ -29,6 +30,18 @@ function broadcastState(): void {
   }
 }
 
+nativeViews.setGuestFocusHandler((profileId, instanceId) => handleGuestFocus(profileId, instanceId))
+// electron-store relee y parsea el JSON del disco en cada get(); los ajustes se consultan
+// por cada petición de red (bloqueo de rastreadores, permisos), así que se guardan en
+// memoria y se refrescan solo cuando cambian.
+let settingsCache = store.get('settings')
+store.onDidChange('settings', (next) => {
+  if (next) settingsCache = next
+})
+function getSettings(): typeof settingsCache {
+  return settingsCache
+}
+
 registerCustomCatalog(store.get('customServices'))
 store.onDidAnyChange(() => {
   registerCustomCatalog(store.get('customServices'))
@@ -37,6 +50,45 @@ store.onDidAnyChange(() => {
 
 function partitionFor(profileId: string, instanceId: string): string {
   return `persist:${profileId}__${instanceId}`
+}
+
+// Solo http(s) llega a pestañas, al navegador del sistema o a un proceso hijo: una página
+// no puede mandarnos `file://`, `smb://` ni protocolos del sistema con un enlace. mailto:
+// se permite solo para abrirlo con el gestor de correo del sistema.
+function safeHttpUrl(raw: unknown, allowMailto = false): string | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const u = new URL(raw)
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString()
+    if (allowMailto && u.protocol === 'mailto:') return u.toString()
+  } catch {
+    /* URL inválida */
+  }
+  return null
+}
+
+function metaCatalogId(profileId: string, instanceId: string): string | undefined {
+  return store.get('profiles').find((p) => p.id === profileId)?.services.find((x) => x.instanceId === instanceId)?.catalogId
+}
+
+function sendOpenTab(raw: unknown): void {
+  const url = safeHttpUrl(raw)
+  if (url) mainWindow?.webContents.send('browser:open-tab', url)
+}
+
+// Borra todo rastro de una red en un perfil: sesión (cookies, IndexedDB, caché), vista
+// nativa, insignia y registros internos. Antes solo se quitaba de la lista y los datos
+// de sesión se quedaban en disco.
+function purgeInstance(profileId: string, instanceId: string): void {
+  badge.removeInstance(instanceId)
+  badge.setUnread(instanceId, 0, mainWindow)
+  const partition = partitionFor(profileId, instanceId)
+  partitionSessions.delete(partition)
+  partitionMeta.delete(partition)
+  extensions.forgetSession(partition)
+  if (mainWindow && nativeViews.hasNativeView(instanceId)) nativeViews.destroyNativeView(mainWindow, instanceId)
+  const ses = session.fromPartition(partition)
+  void Promise.all([ses.clearStorageData(), ses.clearCache()]).catch(() => undefined)
 }
 
 // Descarga el favicon de un sitio y lo devuelve como data URL, para guardarlo junto al
@@ -95,6 +147,12 @@ function browserShortcutFromInput(input: Electron.Input): string | null {
   if (cmd && key === 'r') return 'reload'
   if (cmd && key === 'tab' && !input.shift) return 'next-tab'
   if (cmd && key === 'tab' && input.shift) return 'prev-tab'
+  // Alt+1..9 salta a la N-ésima red del perfil (Ctrl+1..9 lo usan muchas webs, p.ej. Slack).
+  if (input.alt && !cmd && !input.shift && /^[1-9]$/.test(key)) return `service-${key}`
+  if (cmd && key === 'f') return 'find'
+  if (cmd && (key === '=' || key === '+')) return 'zoom-in'
+  if (cmd && key === '-') return 'zoom-out'
+  if (cmd && key === '0') return 'zoom-reset'
   if (input.alt && key === 'arrowleft') return 'back'
   if (input.alt && key === 'arrowright') return 'forward'
   return null
@@ -105,7 +163,7 @@ function browserShortcutFromInput(input: Electron.Input): string | null {
 // notificaciones para ese sitio en Chrome. A diferencia de sustituir la Notification
 // API en la página, esto es indistinguible de un navegador genuino.
 function isNotificationAllowedForInstance(instanceId: string): boolean {
-  const settings = store.get('settings')
+  const settings = getSettings()
   if (!settings.globalNotifications) return false
   if (isWithinDnd()) return false
   for (const profile of store.get('profiles')) {
@@ -143,7 +201,7 @@ function configurePartition(partition: string, profileId: string, instanceId: st
   const isAdHocBrowserTab = instanceId === BROWSER_TAB_INSTANCE_ID
 
   ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
-    const blockTrackers = store.get('settings').blockTrackers
+    const blockTrackers = getSettings().blockTrackers
     if (blockTrackers && isTrackerUrl(details.url)) {
       callback({ cancel: true })
     } else {
@@ -170,11 +228,22 @@ function configurePartition(partition: string, profileId: string, instanceId: st
   })
 
   ses.setDisplayMediaRequestHandler?.(async (_request, callback) => {
-    // Antes esto devolvía callback({}) — sin una fuente real, compartir pantalla en
-    // Discord/Teams/Meet fallaba en silencio pese a que el comentario decía que
-    // "funcionaba". Compartimos directamente la pantalla principal (sin selector de
-    // ventana: es la solución más simple que de verdad comparte algo).
+    // Compartir pantalla: nunca desde una pestaña de navegador libre (cualquier web
+    // podría capturarte la pantalla), y en las redes solo tras confirmarlo tú — antes se
+    // concedía en silencio a cualquier página cargada en la red.
+    if (isAdHocBrowserTab) return callback({})
     try {
+      const options: Electron.MessageBoxOptions = {
+        type: 'question',
+        buttons: ['Compartir pantalla', 'Cancelar'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Compartir pantalla',
+        message: `${getCatalogEntry(metaCatalogId(profileId, instanceId) ?? '')?.name ?? 'Una red'} quiere compartir tu pantalla`,
+        detail: 'Se compartirá la pantalla principal completa, con su audio.'
+      }
+      const { response } = mainWindow ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options)
+      if (response !== 0) return callback({})
       const sources = await desktopCapturer.getSources({ types: ['screen'] })
       callback(sources[0] ? { video: sources[0], audio: 'loopback' } : {})
     } catch {
@@ -194,7 +263,7 @@ async function resyncAllExtensions(): Promise<void> {
 }
 
 function isWithinDnd(): boolean {
-  const { dnd } = store.get('settings')
+  const { dnd } = getSettings()
   if (!dnd.enabled) return false
   const now = new Date()
   const cur = now.getHours() * 60 + now.getMinutes()
@@ -223,7 +292,7 @@ function sanitizedUserAgent(): string {
 }
 
 function applyLoginItemSettings(): void {
-  const { startAtLogin } = store.get('settings')
+  const { startAtLogin } = getSettings()
   if (process.platform === 'linux') return // manejar autostart en Linux vía .desktop queda fuera del MVP
   app.setLoginItemSettings({ openAtLogin: startAtLogin, openAsHidden: true })
 }
@@ -246,12 +315,15 @@ function iconPath(): string {
 // perfil propio por cada perfil de Socialite — así la sesión de Google queda guardada
 // y compartida dentro de ese mismo perfil, sin tocar tu navegador normal para nada.
 function resolveExternalBrowserPath(): string | null {
-  const configured = store.get('settings').externalBrowserPath
+  const configured = getSettings().externalBrowserPath
   if (configured && existsSync(configured)) return configured
   return detectInstalledBrowsers()[0]?.path ?? null
 }
 
-function launchAppModeBrowser(profileId: string, url: string): void {
+function launchAppModeBrowser(profileId: string, rawUrl: string): void {
+  const url = safeHttpUrl(rawUrl)
+  // El id de perfil acaba en una ruta del disco: solo vale uno que de verdad exista.
+  if (!url || !store.get('profiles').some((p) => p.id === profileId)) return
   const browserPath = resolveExternalBrowserPath()
   if (!browserPath) {
     dialog.showErrorBox(
@@ -270,12 +342,12 @@ function createTray(): void {
   tray = new Tray(icon)
   tray.setToolTip('Socialite')
   const menu = Menu.buildFromTemplate([
-    { label: 'Abrir Socialite', click: () => showWindow() },
+    { label: 'Abrir Socialite', click: () => showWindow('tray-menu') },
     { type: 'separator' },
     {
       label: 'No molestar',
       type: 'checkbox',
-      checked: store.get('settings').dnd.enabled,
+      checked: getSettings().dnd.enabled,
       click: (item) => {
         store.set('settings.dnd.enabled', item.checked)
       }
@@ -284,14 +356,57 @@ function createTray(): void {
     { label: 'Salir', click: () => { isQuitting = true; app.quit() } }
   ])
   tray.setContextMenu(menu)
-  tray.on('click', () => showWindow())
+  tray.on('click', () => showWindow('tray-click'))
 }
 
-function showWindow(): void {
+// Salto pendiente: una red pidió atención mientras la ventana estaba oculta o en segundo
+// plano y no la trajimos al frente (ver handleGuestFocus). Se aplica la próxima vez que
+// TÚ abras la ventana.
+let pendingJump: { profileId: string; instanceId: string } | null = null
+
+// Registro de por qué se mostró la ventana (último ~64 KB). Si alguna vez vuelve a
+// aparecer sola, el motivo queda en <userData>/show-window.log.
+function logShow(reason: string): void {
+  try {
+    const file = join(app.getPath('userData'), 'show-window.log')
+    let prev = ''
+    try {
+      prev = readFileSync(file, 'utf-8')
+    } catch {
+      /* primera vez */
+    }
+    writeFileSync(file, (prev + `${new Date().toISOString()} ${reason}\n`).slice(-65536))
+  } catch {
+    /* el registro es solo diagnóstico */
+  }
+}
+
+function showWindow(reason: string): void {
   if (!mainWindow) return
+  logShow(reason)
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
+  if (pendingJump) {
+    mainWindow.webContents.send('service:request-focus', pendingJump.profileId, pendingJump.instanceId)
+    pendingJump = null
+  }
+}
+
+// Una red embebida pidió el foco (casi siempre un `window.focus()` de su página). Eso
+// pasa al hacer clic en una notificación... pero también por su cuenta: algunas webs lo
+// llaman al llegar un mensaje o una llamada, y como no hay forma fiable de distinguir
+// ambos casos, traer la ventana al frente cada vez la hacía saltar encima de lo que
+// estuvieras haciendo (un juego, por ejemplo). Por defecto ya NO se fuerza el primer
+// plano; solo si el usuario activa "Traer al frente al pulsar una notificación".
+function handleGuestFocus(profileId: string, instanceId: string): void {
+  if (!mainWindow) return
+  if (getSettings().focusOnNotificationClick) {
+    showWindow(`guest-focus:${instanceId}`)
+    mainWindow.webContents.send('service:request-focus', profileId, instanceId)
+    return
+  }
+  if (!mainWindow.isFocused()) pendingJump = { profileId, instanceId }
 }
 
 function createWindow(): void {
@@ -310,7 +425,7 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
       webviewTag: true,
-      spellcheck: store.get('settings').spellcheck
+      spellcheck: getSettings().spellcheck
     }
   })
 
@@ -324,7 +439,7 @@ function createWindow(): void {
   // si pasa demasiado tiempo así, cierra la sesión y pide escanear el QR de nuevo.
   mainWindow.webContents.on('did-attach-webview', (_e, webContents) => {
     webContents.setBackgroundThrottling(false)
-    attachContextMenu(webContents, (url) => mainWindow?.webContents.send('browser:open-tab', url))
+    attachContextMenu(webContents, (url) => sendOpenTab(url))
     // Un enlace que la propia página intenta abrir en pestaña/ventana nueva
     // (target=_blank, window.open(), "compartir esto"...) — en vez de dejar que
     // Electron abra una ventana nativa aparte, lo mandamos al panel de pestañas de
@@ -336,7 +451,7 @@ function createWindow(): void {
     // el menú de clic derecho ("Abrir enlace en nueva pestaña") es la vía universal,
     // igual que en cualquier navegador real.
     webContents.setWindowOpenHandler(({ url }) => {
-      mainWindow?.webContents.send('browser:open-tab', url)
+      sendOpenTab(url)
       return { action: 'deny' }
     })
     // Los atajos de teclado normales de un navegador (Ctrl+T, Ctrl+W...) los interpreta
@@ -361,8 +476,7 @@ function createWindow(): void {
     webContents.on('focus', () => {
       const meta = metaForSession(webContents.session)
       if (!meta || meta.instanceId === BROWSER_TAB_INSTANCE_ID) return
-      showWindow()
-      mainWindow?.webContents.send('service:request-focus', meta.profileId, meta.instanceId)
+      handleGuestFocus(meta.profileId, meta.instanceId)
     })
   })
 
@@ -378,7 +492,7 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => mainWindow?.show())
 
   mainWindow.on('close', (e) => {
-    const { closeToTray } = store.get('settings')
+    const { closeToTray } = getSettings()
     if (!isQuitting && closeToTray) {
       e.preventDefault()
       mainWindow?.hide()
@@ -395,7 +509,8 @@ function createWindow(): void {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Enlaces externos (p.ej. "abrir en el navegador", oauth de terceros que se sale del flujo) → navegador del sistema.
-    shell.openExternal(url)
+    const safe = safeHttpUrl(url, true)
+    if (safe) void shell.openExternal(safe)
     return { action: 'deny' }
   })
 
@@ -410,7 +525,7 @@ function registerIpc(): void {
   ipcMain.handle('app:get-state', () => store.store as AppState)
 
   ipcMain.handle('app:update-settings', (_e, patch: Partial<AppState['settings']>) => {
-    store.set('settings', { ...store.get('settings'), ...patch })
+    store.set('settings', { ...getSettings(), ...patch })
     if (patch.startAtLogin !== undefined) applyLoginItemSettings()
     return store.store as AppState
   })
@@ -427,6 +542,11 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('profile:delete', (_e, id: string) => {
+    const doomed = store.get('profiles').find((p) => p.id === id)
+    for (const inst of doomed?.services ?? []) purgeInstance(id, inst.instanceId)
+    if (doomed && /^[\w-]+$/.test(id)) {
+      void rm(join(app.getPath('userData'), 'external-browser-profiles', id), { recursive: true, force: true }).catch(() => undefined)
+    }
     const profiles = store.get('profiles').filter((p) => p.id !== id)
     store.set('profiles', profiles)
     ensureActiveProfile()
@@ -465,12 +585,7 @@ function registerIpc(): void {
     if (!profile) return
     profile.services = profile.services.filter((s) => s.instanceId !== instanceId)
     store.set('profiles', profiles.map((p) => (p.id === profileId ? profile : p)))
-    badge.removeInstance(instanceId)
-    badge.setUnread(instanceId, 0, mainWindow)
-    const partition = partitionFor(profileId, instanceId)
-    partitionSessions.delete(partition)
-    extensions.forgetSession(partition)
-    if (mainWindow && nativeViews.hasNativeView(instanceId)) nativeViews.destroyNativeView(mainWindow, instanceId)
+    purgeInstance(profileId, instanceId)
   })
 
   ipcMain.handle('service:update', (_e, profileId: string, instanceId: string, patch: Partial<ServiceInstance>) => {
@@ -550,7 +665,7 @@ function registerIpc(): void {
   })
 
   ipcMain.on('nativeview:open-link', (_e, url: string) => {
-    mainWindow?.webContents.send('browser:open-tab', url)
+    sendOpenTab(url)
   })
 
   ipcMain.handle('dnd:is-active', () => isWithinDnd())
@@ -559,7 +674,10 @@ function registerIpc(): void {
     badge.setUnread(instanceId, count, mainWindow)
   })
 
-  ipcMain.handle('shell:open-external', (_e, url: string) => shell.openExternal(url))
+  ipcMain.handle('shell:open-external', (_e, url: string) => {
+    const safe = safeHttpUrl(url, true)
+    if (safe) return shell.openExternal(safe)
+  })
 
   ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false)
   ipcMain.on('window:minimize', () => mainWindow?.minimize())
@@ -596,7 +714,7 @@ function registerIpc(): void {
     const parsed = JSON.parse(raw) as AppState
     if (!parsed.profiles || !parsed.settings) throw new Error('Archivo inválido')
     store.set('profiles', parsed.profiles)
-    store.set('settings', { ...store.get('settings'), ...parsed.settings })
+    store.set('settings', { ...getSettings(), ...parsed.settings })
     ensureActiveProfile()
     return true
   })
@@ -643,14 +761,7 @@ function registerIpc(): void {
     const profiles = store.get('profiles')
     for (const profile of profiles) {
       for (const inst of profile.services.filter((s) => s.catalogId === catalogId)) {
-        badge.removeInstance(inst.instanceId)
-        badge.setUnread(inst.instanceId, 0, mainWindow)
-        const partition = partitionFor(profile.id, inst.instanceId)
-        partitionSessions.delete(partition)
-        extensions.forgetSession(partition)
-        if (mainWindow && nativeViews.hasNativeView(inst.instanceId)) nativeViews.destroyNativeView(mainWindow, inst.instanceId)
-        // Los datos de sesión de ese sitio ya no tienen dueño: se limpian.
-        void session.fromPartition(partition).clearStorageData().catch(() => undefined)
+        purgeInstance(profile.id, inst.instanceId)
       }
       profile.services = profile.services.filter((s) => s.catalogId !== catalogId)
     }
@@ -731,7 +842,7 @@ function registerGlobalShortcuts(): void {
     if (mainWindow.isVisible() && mainWindow.isFocused()) {
       mainWindow.hide()
     } else {
-      showWindow()
+      showWindow('global-shortcut')
     }
   })
 }
@@ -798,7 +909,7 @@ if (!gotSingleInstanceLock) {
   app.quit()
 } else {
   writeOwnPidFile()
-  app.on('second-instance', () => showWindow())
+  app.on('second-instance', () => showWindow('second-instance'))
 
   app.whenReady().then(() => {
     app.userAgentFallback = sanitizedUserAgent()
@@ -813,7 +924,7 @@ if (!gotSingleInstanceLock) {
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
-      else showWindow()
+      else showWindow('activate')
     })
   })
 

@@ -53,16 +53,13 @@ export function createNativeView(win: BrowserWindow, profileId: string, instance
     view.webContents.loadURL(targetUrl)
     return { action: 'deny' }
   })
-  attachContextMenu(view.webContents, (targetUrl) => win.webContents.send('browser:open-tab', targetUrl))
+  attachContextMenu(view.webContents, (targetUrl) => {
+    if (/^https?:\/\//i.test(targetUrl)) win.webContents.send('browser:open-tab', targetUrl)
+  })
   // Ver el porqué en main/index.ts (mismo mecanismo para los <webview>): un clic en una
   // notificación de Gmail/Outlook hace que su página llame a algo como window.focus(),
   // que es la señal más cercana disponible a "quiero ver esto" sin automatizar el sitio.
-  view.webContents.on('focus', () => {
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    win.webContents.send('service:request-focus', profileId, instanceId)
-  })
+  view.webContents.on('focus', () => guestFocusHandler?.(profileId, instanceId))
 
   win.contentView.addChildView(view)
   view.webContents.loadURL(url)
@@ -102,13 +99,20 @@ export function resetNativeView(instanceId: string, url: string): void {
   views.get(instanceId)?.view.webContents.loadURL(url)
 }
 
+// Quién decide qué hacer cuando una vista pide el foco (ver handleGuestFocus en index.ts).
+let guestFocusHandler: ((profileId: string, instanceId: string) => void) | null = null
+export function setGuestFocusHandler(fn: (profileId: string, instanceId: string) => void): void {
+  guestFocusHandler = fn
+}
+
 export function destroyNativeView(win: BrowserWindow, instanceId: string): void {
   const entry = views.get(instanceId)
   if (!entry) return
-  // Quitarla de contentView es lo único que hace falta — WebContents no tiene un
-  // método close() público; Electron libera el proceso al perder toda referencia.
   win.contentView.removeChildView(entry.view)
   views.delete(instanceId)
+  // Quitarla de la ventana no mata su proceso: hay que cerrar el WebContents, si no
+  // sigue consumiendo memoria (y reproduciendo audio) hasta que el GC se acuerde.
+  if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close()
 }
 
 export function hasNativeView(instanceId: string): boolean {

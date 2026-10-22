@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { RotateCw, ExternalLink, Bell, BellOff, LogIn } from 'lucide-react'
-import { useStore, useActiveProfile } from '../state/store'
+import { useStore, useActiveProfile, activeProfile } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceWebview from './ServiceWebview'
 import NativeViewSlot from './NativeViewSlot'
 import BrowserWebview, { type BrowserNavHandle } from './BrowserWebview'
 import BrowserTabBar from './BrowserTabBar'
 import EmptyState from './EmptyState'
+import PageTools from './PageTools'
 
 export default function MainArea(): JSX.Element {
   const profile = useActiveProfile()
@@ -38,6 +39,13 @@ export default function MainArea(): JSX.Element {
       const tabs = s.browserTabs
       const activeTabId = s.activeBrowserTabId
       const inBrowser = s.mainView === 'browser'
+      const serviceMatch = /^service-(\d)$/.exec(action)
+      if (serviceMatch) {
+        const list = [...(activeProfile(s.state)?.services ?? [])].sort((a, b) => a.order - b.order)
+        const target = list[Number(serviceMatch[1]) - 1]
+        if (target) s.setActiveInstance(target.instanceId)
+        return
+      }
       switch (action) {
         case 'new-tab':
           s.openNewBrowserTab()
@@ -60,7 +68,17 @@ export default function MainArea(): JSX.Element {
           break
         case 'next-tab':
         case 'prev-tab': {
-          if (!inBrowser || tabs.length < 2) break
+          if (!inBrowser) {
+            // Fuera del navegador, Ctrl+Tab cicla entre las redes del perfil activo.
+            const profile = activeProfile(s.state)
+            const list = [...(profile?.services ?? [])].sort((a, b) => a.order - b.order)
+            if (list.length < 2) break
+            const cur = list.findIndex((x) => x.instanceId === s.activeInstanceId)
+            const delta = action === 'next-tab' ? 1 : -1
+            s.setActiveInstance(list[(cur + delta + list.length) % list.length].instanceId)
+            break
+          }
+          if (tabs.length < 2) break
           const idx = tabs.findIndex((t) => t.id === activeTabId)
           const delta = action === 'next-tab' ? 1 : -1
           const next = tabs[(idx + delta + tabs.length) % tabs.length]
@@ -73,6 +91,12 @@ export default function MainArea(): JSX.Element {
             else s.setActiveBrowserTab(activeTabId ?? tabs[0].id)
           }
           s.focusAddressBar()
+          break
+        case 'find':
+        case 'zoom-in':
+        case 'zoom-out':
+        case 'zoom-reset':
+          window.dispatchEvent(new CustomEvent('socialite:page-action', { detail: action }))
           break
         case 'back':
           if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.back()
@@ -151,6 +175,7 @@ export default function MainArea(): JSX.Element {
       )}
 
       <div className="webview-stack">
+        <PageTools />
         {!isBrowserView && !activeInstanceId && (
           <EmptyState kind={profile.services.length === 0 ? 'no-service' : 'no-selection'} />
         )}

@@ -47,6 +47,10 @@ export interface AppSettings {
   minimizeToTray: boolean
   closeToTray: boolean
   globalNotifications: boolean
+  // Si es true, una red que pide el foco (clic en una notificación) trae la ventana al
+  // primer plano. Apagado por defecto: algunas webs piden el foco solas y la ventana
+  // saltaba encima de otras apps/juegos.
+  focusOnNotificationClick: boolean
   soundEnabled: boolean
   blockTrackers: boolean
   spellcheck: boolean
@@ -111,6 +115,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: true,
   closeToTray: true,
   globalNotifications: true,
+  focusOnNotificationClick: false,
   soundEnabled: true,
   blockTrackers: true,
   spellcheck: true,

@@ -213,6 +213,13 @@ function NotificationsTab(): JSX.Element {
         <Switch on={settings.globalNotifications} onChange={(v) => update({ globalNotifications: v })} />
       </Row>
 
+      <Row
+        label="Traer la app al frente con una notificación"
+        desc="Al pulsar una notificación, Socialite salta al primer plano y abre esa red. Apagado: nunca se pone por delante de otra app (juegos, por ejemplo) y el salto se aplica cuando tú la abras."
+      >
+        <Switch on={settings.focusOnNotificationClick} onChange={(v) => update({ focusOnNotificationClick: v })} />
+      </Row>
+
       <Row label="Sonido" desc="Reproducir sonido con las notificaciones (según lo permita cada sitio).">
         <Switch on={settings.soundEnabled} onChange={(v) => update({ soundEnabled: v })} />
       </Row>

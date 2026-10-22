@@ -238,8 +238,17 @@ function importedExtensionsDir(): string {
 
 // Extrae un .xpi (zip) a una carpeta persistente para que Electron pueda cargarlo
 // como extensión "unpacked" (loadExtension exige una carpeta real, no un zip).
-async function extractXpi(xpiPath: string, extId: string): Promise<string> {
-  const destDir = path.join(importedExtensionsDir(), extId)
+// El id sale del manifest de un archivo ajeno (o del renderer): nunca debe poder
+// escapar de la carpeta de extensiones importadas ni contener separadores de ruta.
+function safeExtId(id: string): string {
+  return /^[\w.@{}-]{1,100}$/.test(id) && !id.includes('..') ? id : nanoid(10)
+}
+
+async function extractXpi(xpiPath: string, rawExtId: string): Promise<string> {
+  const extId = safeExtId(rawExtId)
+  const root = path.resolve(importedExtensionsDir())
+  const destDir = path.resolve(root, extId)
+  if (!destDir.startsWith(root + path.sep)) throw new Error('Identificador de extensión no válido')
   await fs.rm(destDir, { recursive: true, force: true })
   await fs.mkdir(destDir, { recursive: true })
   const zip = new AdmZip(xpiPath)
@@ -336,7 +345,11 @@ export async function addExtensionFromXpi(xpiPath: string): Promise<InstalledExt
   return entry
 }
 
-export async function addDetectedExtension(detected: DetectedExtension): Promise<InstalledExtension> {
+export async function addDetectedExtension(requested: DetectedExtension): Promise<InstalledExtension> {
+  // No nos fiamos del objeto que manda la interfaz: se vuelve a escanear y se usa el
+  // que de verdad existe en este equipo (mismo id y ruta).
+  const detected = (await scanInstalledExtensions()).find((d) => d.id === requested.id && d.path === requested.path)
+  if (!detected) throw new Error('Esa extensión ya no está disponible en el equipo')
   let finalPath = detected.path
   if (detected.sourceBrowser === 'Firefox') {
     finalPath = await extractXpi(detected.path, detected.id)
