@@ -118,7 +118,7 @@ export default function ServiceSidebar(): JSX.Element {
         onClick: () => setDark(dark === 'force' ? 'off' : 'force')
       },
       {
-        label: instance.keepAlive ? 'Permitir hibernar si no se usa' : 'Mantener siempre activa',
+        label: instance.keepAlive ? 'Dejar de mantener siempre activa' : 'Mantener siempre activa (cargar al abrir)',
         icon: instance.keepAlive ? PowerOff : Pin,
         checked: !!instance.keepAlive,
         onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { keepAlive: !instance.keepAlive })

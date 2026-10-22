@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { nanoid } from 'nanoid'
 import type { AppState, CatalogService } from '../../shared/types'
 import { DEFAULT_SETTINGS } from '../../shared/types'
-import { getCatalogEntry, registerCustomCatalog } from '../../shared/catalog'
+import { registerCustomCatalog } from '../../shared/catalog'
 
 export interface BrowserTab {
   id: string
@@ -264,19 +264,15 @@ export const useStore = create<UiState>((set, get) => ({
   focusAddressBar: () => set((prev) => ({ focusAddressToken: prev.focusAddressToken + 1 }))
 }))
 
-// Una red solo recibe notificaciones mientras está cargada. Por eso las que tienen los
-// avisos activados se cargan en segundo plano (ocultas) al arrancar, sin abrirlas ni
-// seleccionarlas, de una en una para no saturar el arranque.
+// Al abrir Socialite no se carga ninguna red por su cuenta: todo empieza de cero y abres
+// lo que quieras (nada se pone a reproducir solo). La única excepción son las redes que
+// TÚ marcaste con "Mantener siempre activa" (p.ej. WhatsApp): esas se cargan ocultas,
+// de una en una, para que sus notificaciones lleguen sin tener que abrirlas.
 function queueBackgroundLoads(): void {
   const { state, everOpened } = useStore.getState()
-  if (!state.settings.loadNotifyingInBackground) return
   const pending = state.profiles
     .flatMap((p) => p.services)
-    .filter((svc) => {
-      if (!svc.notificationsEnabled) return false
-      if (everOpened.has(svc.instanceId) || userClosed.has(svc.instanceId) || queuedLoads.has(svc.instanceId)) return false
-      return getCatalogEntry(svc.catalogId)?.notifSupport !== 'none'
-    })
+    .filter((svc) => svc.keepAlive && !everOpened.has(svc.instanceId) && !userClosed.has(svc.instanceId) && !queuedLoads.has(svc.instanceId))
   pending.forEach((svc, i) => {
     queuedLoads.add(svc.instanceId)
     setTimeout(() => {

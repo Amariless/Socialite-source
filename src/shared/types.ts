@@ -24,7 +24,9 @@ export interface ServiceInstance {
   notificationsEnabled: boolean
   order: number
   muted?: boolean
-  // Nunca hibernar esta red, aunque lleve rato sin usarse.
+  // "Mantener siempre activa": se carga sola en segundo plano al abrir Socialite (para que
+  // sus notificaciones lleguen sin abrirla) y nunca se hiberna. Sin marcar, la red no se
+  // carga hasta que la abras tú.
   keepAlive?: boolean
   // Modo oscuro de esta red (ver main/darkMode.ts). Sin definir = desactivado.
   darkMode?: DarkMode
@@ -57,9 +59,6 @@ export interface AppSettings {
   // primer plano. Apagado por defecto: algunas webs piden el foco solas y la ventana
   // saltaba encima de otras apps/juegos.
   focusOnNotificationClick: boolean
-  // Cargar en segundo plano (sin abrirlas) las redes con notificaciones activadas, para
-  // que sus avisos lleguen aunque no las hayas abierto esta sesión.
-  loadNotifyingInBackground: boolean
   soundEnabled: boolean
   blockTrackers: boolean
   spellcheck: boolean
@@ -132,7 +131,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   closeToTray: true,
   globalNotifications: true,
   focusOnNotificationClick: false,
-  loadNotifyingInBackground: true,
   soundEnabled: true,
   blockTrackers: true,
   spellcheck: true,

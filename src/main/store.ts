@@ -59,7 +59,8 @@ function migrate(): void {
   if (settings.hibernateAfterMinutes === undefined) {
     store.set('settings.hibernateAfterMinutes', DEFAULT_SETTINGS.hibernateAfterMinutes)
   }
-  if (settings.loadNotifyingInBackground === undefined) store.set('settings.loadNotifyingInBackground', true)
+  // Ajuste retirado en 0.3.3 (cargaba todas las redes al abrir): se limpia el residuo.
+  if ('loadNotifyingInBackground' in settings) store.delete('settings.loadNotifyingInBackground' as never)
   if (settings.browserDarkMode === undefined) store.set('settings.browserDarkMode', 'off')
   if (settings.focusOnNotificationClick === undefined) {
     store.set('settings.focusOnNotificationClick', DEFAULT_SETTINGS.focusOnNotificationClick)
