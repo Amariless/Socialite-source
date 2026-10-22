@@ -7,6 +7,7 @@ import MainArea from './components/MainArea'
 import AddServiceModal from './components/AddServiceModal'
 import SettingsModal from './components/SettingsModal'
 import CommandPalette from './components/CommandPalette'
+import ConfirmDialog from './components/ConfirmDialog'
 
 export default function App(): JSX.Element {
   const init = useStore((s) => s.init)
@@ -23,6 +24,28 @@ export default function App(): JSX.Element {
   useEffect(() => {
     init()
   }, [init])
+
+  // Un enlace externo abierto desde cualquier red (WhatsApp, Discord, Gmail…) llega
+  // aquí y se abre como una pestaña de navegador normal, cambiando la vista principal
+  // a "navegador" — igual que si lo hubieras abierto tú mismo con el botón "+".
+  useEffect(() => {
+    return window.socialite.onOpenBrowserTab((url) => {
+      useStore.getState().openNewBrowserTab(url)
+    })
+  }, [])
+
+  // No leemos el contenido de las notificaciones (ver preload/webview.ts), así que no
+  // hay forma real de "responder" desde ahí — pero sí podemos hacer que un clic te lleve
+  // directo a la red correcta, cambiando de perfil si hace falta.
+  useEffect(() => {
+    return window.socialite.onRequestServiceFocus(async (profileId, instanceId) => {
+      const s = useStore.getState()
+      if (profileId !== s.state.settings.activeProfileId) {
+        await window.socialite.setActiveProfile(profileId)
+      }
+      s.setActiveInstance(instanceId)
+    })
+  }, [])
 
   useEffect(() => {
     if (theme === 'system') {
@@ -51,9 +74,8 @@ export default function App(): JSX.Element {
         e.preventDefault()
         openSettings(true)
       }
-      if (e.key === 'Escape') {
-        openCommandPalette(false)
-      }
+      // Escape ya lo maneja cada modal por su cuenta (ver useEscapeClose) — la paleta
+      // de comandos, además, lo captura directo en su input.
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -80,6 +102,7 @@ export default function App(): JSX.Element {
         {addServiceOpen && <AddServiceModal onClose={() => openAddService(false)} />}
         {settingsOpen && <SettingsModal onClose={() => openSettings(false)} />}
         {commandPaletteOpen && <CommandPalette onClose={() => openCommandPalette(false)} />}
+        <ConfirmDialog />
       </div>
     </div>
   )

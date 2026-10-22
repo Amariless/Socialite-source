@@ -16,13 +16,18 @@ export default function TitleBar(): JSX.Element {
       <span className="titlebar-title">Socialite</span>
       <div className="titlebar-drag-spacer" />
       <div className="titlebar-controls">
-        <button className="titlebar-btn" title="Minimizar" onClick={() => window.socialite.minimize()}>
+        <button className="titlebar-btn" title="Minimizar" aria-label="Minimizar" onClick={() => window.socialite.minimize()}>
           <Minus size={15} />
         </button>
-        <button className="titlebar-btn" title={maximized ? 'Restaurar' : 'Maximizar'} onClick={() => window.socialite.toggleMaximize()}>
+        <button
+          className="titlebar-btn"
+          title={maximized ? 'Restaurar' : 'Maximizar'}
+          aria-label={maximized ? 'Restaurar' : 'Maximizar'}
+          onClick={() => window.socialite.toggleMaximize()}
+        >
           {maximized ? <Copy size={13} /> : <Square size={13} />}
         </button>
-        <button className="titlebar-btn titlebar-btn-close" title="Cerrar" onClick={() => window.socialite.closeWindow()}>
+        <button className="titlebar-btn titlebar-btn-close" title="Cerrar" aria-label="Cerrar ventana" onClick={() => window.socialite.closeWindow()}>
           <X size={16} />
         </button>
       </div>

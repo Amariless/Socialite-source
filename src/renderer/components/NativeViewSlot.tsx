@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../state/store'
 import type { CatalogService, ServiceInstance } from '../../shared/types'
 
@@ -16,7 +16,14 @@ interface Props {
 // alguno esté abierto, la ocultamos para que no se quede "flotando" por delante.
 function useAnyOverlayOpen(): boolean {
   return useStore(
-    (s) => s.addServiceOpen || s.settingsOpen || s.commandPaletteOpen || s.inboxOpen || s.sidebarResizing || s.contextMenuOpen
+    (s) =>
+      s.addServiceOpen ||
+      s.settingsOpen ||
+      s.commandPaletteOpen ||
+      s.sidebarResizing ||
+      s.contextMenuOpen ||
+      s.confirmRequest !== null ||
+      s.mainView === 'browser'
   )
 }
 
@@ -24,14 +31,26 @@ export default function NativeViewSlot({ profileId, instance, entry, visible, on
   const placeholderRef = useRef<HTMLDivElement | null>(null)
   const createdRef = useRef(false)
   const overlayOpen = useAnyOverlayOpen()
+  // OJO: `createNativeView` es un IPC asíncrono (invoke). Si mostramos/ocultamos o
+  // mandamos el tamaño ANTES de que el proceso principal termine de crear la vista
+  // (aunque sea un pelín antes), esos mensajes llegan por canales distintos y pueden
+  // adelantarse a la creación — el main los ignora silenciosamente porque la vista
+  // "aún no existe" para él, y se queda pegada invisible (o, peor, visible con el
+  // tamaño de la última vez, tapando el clic de cualquier otra red). Por eso esperamos
+  // la confirmación de que ya se creó antes de mandar cualquier otra orden.
+  const [created, setCreated] = useState(false)
 
   useEffect(() => {
     if (createdRef.current) return
     createdRef.current = true
-    window.socialite.createNativeView(profileId, instance.instanceId, entry.url)
+    let cancelled = false
+    window.socialite.createNativeView(profileId, instance.instanceId, entry.url).then(() => {
+      if (!cancelled) setCreated(true)
+    })
     registerReload(instance.instanceId, () => window.socialite.reloadNativeView(instance.instanceId))
 
     return () => {
+      cancelled = true
       window.socialite.destroyNativeView(instance.instanceId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -44,10 +63,12 @@ export default function NativeViewSlot({ profileId, instance, entry, visible, on
   }, [instance.instanceId, onUnread])
 
   useEffect(() => {
+    if (!created) return
     window.socialite.setNativeViewVisible(instance.instanceId, visible && !overlayOpen)
-  }, [instance.instanceId, visible, overlayOpen])
+  }, [created, instance.instanceId, visible, overlayOpen])
 
   useEffect(() => {
+    if (!created) return
     const el = placeholderRef.current
     if (!el) return
 
@@ -70,7 +91,7 @@ export default function NativeViewSlot({ profileId, instance, entry, visible, on
       observer.disconnect()
       window.removeEventListener('resize', syncBounds)
     }
-  }, [instance.instanceId])
+  }, [created, instance.instanceId])
 
   return <div ref={placeholderRef} style={{ position: 'absolute', inset: 0 }} />
 }

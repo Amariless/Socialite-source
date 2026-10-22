@@ -1,9 +1,9 @@
 {
   "name": "socialite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Socialite — todas tus redes sociales, en una sola app nativa, organizadas por perfiles.",
   "main": "./out/main/index.js",
-  "author": "Socialite",
+  "author": "Amariles <179225926+Amariless@users.noreply.github.com>",
   "private": true,
   "type": "commonjs",
   "scripts": {
@@ -16,12 +16,14 @@
     "postinstall": "electron-builder install-app-deps",
     "dist:linux": "npm run build && electron-builder --linux",
     "dist:win": "npm run build && electron-builder --win",
-    "dist:all": "npm run build && electron-builder --linux --win"
+    "dist:all": "npm run build && electron-builder --linux --win",
+    "release:linux": "electron-vite build && electron-builder --linux --publish always",
+    "release:win": "electron-vite build && electron-builder --win --publish always"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
     "electron-store": "^8.2.0",
-    "electron-updater": "^6.3.9",
+    "electron-updater": "^6.8.9",
     "nanoid": "^3.3.8"
   },
   "devDependencies": {
@@ -53,26 +55,42 @@
       "node_modules/**/*",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "build/icon-256.png",
+        "to": "icon-256.png"
+      }
+    ],
     "linux": {
       "target": [
         "AppImage",
+        "pacman",
         "deb"
       ],
       "category": "Network",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "artifactName": "Socialite-${version}-linux-${arch}.${ext}"
     },
     "win": {
       "target": [
-        "nsis",
-        "portable"
+        "nsis"
       ],
       "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
-    }
+      "createDesktopShortcut": true,
+      "artifactName": "Socialite-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Amariless",
+        "repo": "Socialite-Releases",
+        "releaseType": "release"
+      }
+    ]
   },
   "allowScripts": {
     "electron@33.4.11": true,

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { X, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput } from 'lucide-react'
+import { X, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw } from 'lucide-react'
 import { useStore } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import Switch from './Switch'
 import ProfileModal from './ProfileModal'
 import DetectExtensionsModal from './DetectExtensionsModal'
-import type { InstalledExtension, Profile } from '../../shared/types'
+import type { DetectedBrowser, InstalledExtension, Profile, UpdateStatus } from '../../shared/types'
 import { ProfileIcon } from '../profileIcons'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 type Tab = 'general' | 'profiles' | 'notifications' | 'extensions' | 'privacy' | 'about'
 
@@ -20,14 +21,15 @@ const TABS: { id: Tab; label: string; icon: typeof Settings2 }[] = [
 ]
 
 export default function SettingsModal({ onClose }: { onClose: () => void }): JSX.Element {
+  useEscapeClose(onClose)
   const [tab, setTab] = useState<Tab>('general')
 
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal-card" style={{ width: 800 }} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 800 }} role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>Ajustes</h2>
-          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>
+          <h2 id="settings-title">Ajustes</h2>
+          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">
             <X size={16} />
           </button>
         </div>
@@ -112,7 +114,48 @@ function GeneralTab(): JSX.Element {
           </button>
         </div>
       </Row>
+
+      <ExternalBrowserRow />
     </div>
+  )
+}
+
+function ExternalBrowserRow(): JSX.Element {
+  const externalBrowserPath = useStore((s) => s.state.settings.externalBrowserPath)
+  const [detected, setDetected] = useState<DetectedBrowser[]>([])
+
+  useEffect(() => {
+    window.socialite.detectInstalledBrowsers().then(setDetected)
+  }, [])
+
+  const isCustom = externalBrowserPath !== '' && !detected.some((b) => b.path === externalBrowserPath)
+
+  async function onPickCustom(): Promise<void> {
+    const picked = await window.socialite.pickCustomBrowser()
+    if (picked) await window.socialite.updateSettings({ externalBrowserPath: picked })
+  }
+
+  return (
+    <Row
+      label="Navegador para iniciar sesión"
+      desc="Google y Microsoft bloquean el login dentro de Socialite (es un navegador embebido). Para eso, algunas redes lo abren en una ventana dedicada de un navegador de verdad, con su propio perfil por cada uno de tus perfiles de Socialite."
+    >
+      <select
+        value={isCustom ? '__custom__' : externalBrowserPath}
+        onChange={(e) => {
+          if (e.target.value === '__custom__') onPickCustom()
+          else window.socialite.updateSettings({ externalBrowserPath: e.target.value })
+        }}
+      >
+        <option value="">Detectar automáticamente{detected[0] ? ` (${detected[0].name})` : ''}</option>
+        {detected.map((b) => (
+          <option key={b.path} value={b.path}>
+            {b.name}
+          </option>
+        ))}
+        <option value="__custom__">Elegir manualmente…{isCustom ? ` (${externalBrowserPath})` : ''}</option>
+      </select>
+    </Row>
   )
 }
 
@@ -280,6 +323,7 @@ function ExtensionsTab(): JSX.Element {
           <button
             className="toolbar-icon-btn"
             title="Eliminar"
+            aria-label={`Eliminar extensión ${ext.name}`}
             onClick={async () => {
               await window.socialite.removeExtension(ext.id)
               refresh()
@@ -315,10 +359,27 @@ function PrivacyTab(): JSX.Element {
 }
 
 function AboutTab(): JSX.Element {
+  const [version, setVersion] = useState('')
+  const [status, setStatus] = useState<UpdateStatus>({ state: 'idle' })
+
+  useEffect(() => {
+    window.socialite.getAppVersion().then(setVersion)
+    window.socialite.getUpdateStatus().then(setStatus)
+    return window.socialite.onUpdateStatus(setStatus)
+  }, [])
+
   return (
     <div>
       <h3>Acerca de Socialite</h3>
-      <p className="section-desc">Versión 0.1.0</p>
+      <p className="section-desc">Versión {version || '…'}</p>
+
+      <div className="update-card">
+        <div className="update-card-text">
+          <UpdateMessage status={status} />
+        </div>
+        <UpdateAction status={status} />
+      </div>
+
       <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
         Todas tus redes sociales, correo y mensajería en una sola app de escritorio nativa — organizadas por perfiles, cada uno con sesiones completamente
         aisladas, notificaciones configurables por red y soporte para extensiones tipo bloqueador de anuncios.
@@ -327,5 +388,49 @@ function AboutTab(): JSX.Element {
         Los iconos a color de los perfiles usan el set "flat-color-icons" de Icons8, licenciado bajo MIT.
       </p>
     </div>
+  )
+}
+
+function UpdateMessage({ status }: { status: UpdateStatus }): JSX.Element {
+  switch (status.state) {
+    case 'checking':
+      return <span>Buscando actualizaciones…</span>
+    case 'none':
+      return <span>Estás en la última versión.</span>
+    case 'available':
+      return <span>Hay una versión nueva disponible: <strong>{status.version}</strong>.</span>
+    case 'downloading':
+      return <span>Descargando la versión {status.version}… {status.percent}%</span>
+    case 'downloaded':
+      return <span>La versión <strong>{status.version}</strong> está lista para instalarse.</span>
+    case 'unsupported':
+      return <span>{status.reason}</span>
+    case 'error':
+      return <span style={{ color: 'var(--danger)' }}>No se pudo comprobar: {status.message}</span>
+    default:
+      return <span>Las actualizaciones se descargan del repositorio de lanzamientos de Socialite.</span>
+  }
+}
+
+function UpdateAction({ status }: { status: UpdateStatus }): JSX.Element | null {
+  if (status.state === 'available') {
+    return (
+      <button className="btn btn-primary" onClick={() => window.socialite.downloadUpdate()}>
+        <Download size={14} /> Descargar
+      </button>
+    )
+  }
+  if (status.state === 'downloaded') {
+    return (
+      <button className="btn btn-primary" onClick={() => window.socialite.installUpdate()}>
+        <RefreshCw size={14} /> Reiniciar e instalar
+      </button>
+    )
+  }
+  if (status.state === 'checking' || status.state === 'downloading' || status.state === 'unsupported') return null
+  return (
+    <button className="btn btn-secondary" onClick={() => window.socialite.checkForUpdates()}>
+      <RefreshCw size={14} /> Buscar actualizaciones
+    </button>
   )
 }

@@ -58,10 +58,11 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
 
   return (
     <div className="modal-overlay" style={{ alignItems: 'flex-start', paddingTop: '14vh' }} onMouseDown={onClose}>
-      <div className="command-palette" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="command-palette" role="dialog" aria-modal="true" aria-label="Buscar o saltar a una red" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
           className="command-input"
+          aria-label="Buscar o saltar a una red"
           placeholder="Saltar a una red social o perfil…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

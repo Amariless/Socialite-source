@@ -17,11 +17,17 @@ export default function ServiceSidebar(): JSX.Element {
   const collapsed = useStore((s) => s.state.settings.sidebarCollapsed)
   const unread = useStore((s) => s.unread)
   const activeInstanceId = useStore((s) => s.activeInstanceId)
+  // Mientras se está viendo el panel de pestañas de navegador, ninguna red debe verse
+  // "seleccionada" en la barra lateral — no es la que está en pantalla.
+  const isBrowserView = useStore((s) => s.mainView === 'browser')
   const setActiveInstance = useStore((s) => s.setActiveInstance)
+  const closeService = useStore((s) => s.closeService)
+  const openNewBrowserTab = useStore((s) => s.openNewBrowserTab)
   const openAddService = useStore((s) => s.openAddService)
   const openCommandPalette = useStore((s) => s.openCommandPalette)
   const setSidebarResizing = useStore((s) => s.setSidebarResizing)
   const setContextMenuOpen = useStore((s) => s.setContextMenuOpen)
+  const confirmAction = useStore((s) => s.confirmAction)
 
   const [menu, setMenu] = useState<{ x: number; y: number; instance: ServiceInstance } | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
@@ -86,15 +92,24 @@ export default function ServiceSidebar(): JSX.Element {
         onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { notificationsEnabled: !instance.notificationsEnabled })
       },
       {
-        label: 'Abrir en el navegador',
+        label: 'Duplicar en pestaña de navegador',
+        onClick: () => entry && openNewBrowserTab(entry.url)
+      },
+      {
+        label: 'Abrir en el navegador del sistema',
         onClick: () => entry && window.socialite.openExternal(entry.url)
       },
       {
         label: 'Cerrar sesión / borrar datos',
-        onClick: () => {
-          if (entry && confirm(`¿Borrar los datos de sesión de ${entry.name}? Tendrás que iniciar sesión de nuevo.`)) {
-            window.socialite.clearServiceData(profile.id, instance.instanceId, entry.url)
-          }
+        onClick: async () => {
+          if (!entry) return
+          const ok = await confirmAction({
+            title: `¿Cerrar sesión en ${entry.name}?`,
+            message: 'Se borrarán los datos de sesión de esta red en este perfil. Tendrás que iniciar sesión de nuevo.',
+            confirmLabel: 'Borrar datos',
+            danger: true
+          })
+          if (ok) window.socialite.clearServiceData(profile.id, instance.instanceId, entry.url)
         }
       },
       {
@@ -113,31 +128,27 @@ export default function ServiceSidebar(): JSX.Element {
   }
 
   return (
-    <div className={`sidebar${collapsed ? ' collapsed' : ''}`} style={{ width: collapsed ? COLLAPSED_WIDTH : width }}>
+    <div className={`sidebar${collapsed ? ' collapsed' : ''}${isResizing ? ' resizing' : ''}`} style={{ width: collapsed ? COLLAPSED_WIDTH : width }}>
       <div className="sidebar-header">
-        {!collapsed && (
-          <div className="sidebar-profile-name">
-            <ProfileIcon name={profile.icon} size={17} color={profile.color} />
-            <span>{profile.name}</span>
-          </div>
-        )}
+        <div className="sidebar-profile-name">
+          <ProfileIcon name={profile.icon} size={17} color={profile.color} />
+          <span>{profile.name}</span>
+        </div>
         <button
           className="toolbar-icon-btn sidebar-collapse-btn"
           title={collapsed ? 'Expandir panel' : 'Colapsar panel'}
+          aria-label={collapsed ? 'Expandir panel' : 'Colapsar panel'}
+          aria-pressed={collapsed}
           onClick={toggleCollapsed}
         >
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
       </div>
 
-      <button className="sidebar-search" title="Buscar" onClick={() => openCommandPalette(true)}>
-        <Search size={14} />
-        {!collapsed && (
-          <>
-            <span>Buscar</span>
-            <kbd>Ctrl K</kbd>
-          </>
-        )}
+      <button className="sidebar-search" title="Buscar" aria-label="Buscar" onClick={() => openCommandPalette(true)}>
+        <Search size={14} style={{ flexShrink: 0 }} />
+        <span className="sb-label">Buscar</span>
+        <kbd className="sb-label">Ctrl K</kbd>
       </button>
 
       <div className="service-list">
@@ -145,6 +156,7 @@ export default function ServiceSidebar(): JSX.Element {
           const entry = getCatalogEntry(instance.catalogId)
           if (!entry) return null
           const count = unread[instance.instanceId] ?? 0
+          const isSelected = !isBrowserView && instance.instanceId === activeInstanceId
           return (
             <button
               key={instance.instanceId}
@@ -152,31 +164,42 @@ export default function ServiceSidebar(): JSX.Element {
               onDragStart={() => setDragId(instance.instanceId)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => dragId && reorder(dragId, instance.instanceId)}
-              className={`service-item${instance.instanceId === activeInstanceId ? ' active' : ''}`}
+              className={`service-item${isSelected ? ' active' : ''}`}
               title={collapsed ? instance.customName || entry.name : undefined}
+              aria-label={`${instance.customName || entry.name}${count > 0 ? `, ${count} sin leer` : ''}`}
+              aria-pressed={isSelected}
               onClick={() => setActiveInstance(instance.instanceId)}
+              // Clic con la rueda del ratón mata el proceso de esa red (se descarga de
+              // memoria), sin necesidad de abrir el menú contextual. Frenamos el botón
+              // central también en mousedown para que Chromium no entre en modo
+              // autodesplazamiento antes de que llegue el auxclick.
+              onMouseDown={(e) => {
+                if (e.button === 1) e.preventDefault()
+              }}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault()
+                  closeService(instance.instanceId)
+                }
+              }}
               onContextMenu={(e) => openMenuFor(e, instance)}
             >
               <span style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>
                 <ServiceIcon service={entry} />
                 {collapsed && count > 0 && <span className="service-badge-dot">{count > 9 ? '9+' : count}</span>}
               </span>
-              {!collapsed && (
-                <>
-                  <span className="service-name">{instance.customName || entry.name}</span>
-                  {!instance.notificationsEnabled && <BellOff size={13} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />}
-                  {count > 0 && <span className="service-badge">{count > 99 ? '99+' : count}</span>}
-                </>
-              )}
+              <span className="service-name sb-label">{instance.customName || entry.name}</span>
+              {!instance.notificationsEnabled && <BellOff size={13} className="sb-label" style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />}
+              {count > 0 && <span className="service-badge sb-label">{count > 99 ? '99+' : count}</span>}
             </button>
           )
         })}
       </div>
 
       <div className="sidebar-footer">
-        <button className="btn-add-service" title="Añadir red social" onClick={() => openAddService(true)}>
-          <Plus size={15} />
-          {!collapsed && 'Añadir red social'}
+        <button className="btn-add-service" title="Añadir red social" aria-label="Añadir red social" onClick={() => openAddService(true)}>
+          <Plus size={15} style={{ flexShrink: 0 }} />
+          <span className="sb-label">Añadir red social</span>
         </button>
       </div>
 

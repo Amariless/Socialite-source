@@ -32,14 +32,29 @@ npm run dev
 
 ```bash
 npm run build          # compila main/preload/renderer
-npm run dist:linux     # genera AppImage + .deb
+npm run dist:linux     # genera AppImage + paquete pacman (Arch/CachyOS) + .deb
 npm run dist:win       # genera instalador NSIS + versión portable (necesita Windows o Wine)
 npm run dist:all       # ambos
 ```
 
-Los instaladores se generan en `release/`.
+Los instaladores se generan en `release/`. En Arch/CachyOS, instala con:
+
+```bash
+sudo pacman -U release/socialite-0.1.0.pacman
+```
+
+o corre el AppImage directamente sin instalar nada (`chmod +x` primero):
+
+```bash
+chmod +x release/Socialite-0.1.0.AppImage
+./release/Socialite-0.1.0.AppImage
+```
 
 > Compilar el target de Windows desde Linux normalmente requiere `wine` instalado, o hacerlo en una máquina/CI Windows.
+
+## Modo desarrollo (correr tu build local en vez de la instalada)
+
+En Ajustes → Desarrollador, apunta a la carpeta de este proyecto (donde hayas corrido `npm install` y `npm run build`) y pulsa "Cambiar a esta build". Cierra la versión instalada y abre la de esa carpeta como un proceso aparte — útil para probar cambios sin reinstalar el paquete cada vez. Para volver a la versión instalada, ábrela de nuevo desde tu lanzador de aplicaciones.
 
 ## Notas de compatibilidad honestas
 

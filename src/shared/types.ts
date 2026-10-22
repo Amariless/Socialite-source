@@ -13,6 +13,9 @@ export interface CatalogService {
   // <webview>) en vez del mecanismo normal. Se usa solo para servicios como Gmail u
   // Outlook, cuyo inicio de sesión bloquea a propósito cualquier <webview>.
   embedMode?: 'webview' | 'native'
+  // Icono del sitio ya descargado (data URL) — solo en sitios personalizados. Se guarda
+  // para que no desaparezca cuando no hay internet.
+  iconDataUrl?: string
 }
 
 export interface ServiceInstance {
@@ -51,6 +54,19 @@ export interface AppSettings {
   activeProfileId: string | null
   sidebarWidth: number
   sidebarCollapsed: boolean
+  // Ruta al ejecutable de un navegador Chromium real (Chrome/Brave/Edge/Chromium/
+  // Vivaldi/Opera) para iniciar sesión en cosas como Google, que bloquean el login
+  // dentro de navegadores embebidos como Electron. Vacío = usar el primero que se
+  // detecte automáticamente.
+  externalBrowserPath: string
+}
+
+// Un navegador Chromium real detectado en el sistema (Brave, Chrome, Edge...), para
+// las ventanas "modo app" de inicio de sesión — ver main/browserDetect.ts.
+export interface DetectedBrowser {
+  id: string
+  name: string
+  path: string
 }
 
 export interface InstalledExtension {
@@ -67,6 +83,10 @@ export interface AppState {
   profiles: Profile[]
   settings: AppSettings
   extensions: InstalledExtension[]
+  // Sitios que el usuario agregó a mano (no están en el catálogo curado) — ver
+  // "Añadir sitio personalizado" en AddServiceModal. Se comportan igual que cualquier
+  // otra red del catálogo oficial una vez agregados a un perfil.
+  customServices: CatalogService[]
   version: number
 }
 
@@ -97,5 +117,23 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dnd: { enabled: false, start: '22:00', end: '08:00' },
   activeProfileId: null,
   sidebarWidth: 256,
-  sidebarCollapsed: false
+  sidebarCollapsed: false,
+  externalBrowserPath: ''
 }
+
+// instanceId sintético que comparten todas las pestañas de navegador libres de un
+// perfil (no son un servicio real del catálogo). Se usa tanto en el proceso
+// principal (para saber que ese partition NO es de confianza y no auto-conceder
+// cámara/micrófono) como en el renderer (para registrar su partición).
+export const BROWSER_TAB_INSTANCE_ID = '__browser__'
+
+// Estado del actualizador (ver main/updater.ts), tal cual lo ve la interfaz.
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'unsupported'; reason: string }
+  | { state: 'checking' }
+  | { state: 'none' }
+  | { state: 'available'; version: string; notes?: string }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'downloaded'; version: string }
+  | { state: 'error'; message: string }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { RotateCw, ExternalLink, Bell, BellOff } from 'lucide-react'
+import { RotateCw, ExternalLink, Bell, BellOff, LogIn } from 'lucide-react'
 import { useStore, useActiveProfile } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceWebview from './ServiceWebview'
@@ -11,13 +11,13 @@ import EmptyState from './EmptyState'
 export default function MainArea(): JSX.Element {
   const profile = useActiveProfile()
   const activeInstanceId = useStore((s) => s.activeInstanceId)
+  const everOpened = useStore((s) => s.everOpened)
   const setUnread = useStore((s) => s.setUnread)
   const mainView = useStore((s) => s.mainView)
   const browserTabs = useStore((s) => s.browserTabs)
   const activeBrowserTabId = useStore((s) => s.activeBrowserTabId)
   const updateBrowserTab = useStore((s) => s.updateBrowserTab)
 
-  const [everOpened, setEverOpened] = useState<Set<string>>(new Set())
   const [preloadUrl, setPreloadUrl] = useState<string | null>(null)
   const reloadFns = useRef<Map<string, () => void>>(new Map())
   const browserNavHandles = useRef<Map<string, BrowserNavHandle>>(new Map())
@@ -27,11 +27,72 @@ export default function MainArea(): JSX.Element {
     window.socialite.getWebviewPreloadPath().then(setPreloadUrl)
   }, [])
 
+  // Atajos de navegador (Ctrl+T, Ctrl+W...) — funcionan igual con el foco en la propia
+  // app que dentro de cualquier red o pestaña (ver main/index.ts). Se registra una sola
+  // vez; para no quedar con datos viejos "atrapados" en el closure, cada acción relee el
+  // estado actual del store en el momento en que de verdad ocurre, en vez de capturarlo
+  // por adelantado.
   useEffect(() => {
-    if (activeInstanceId) {
-      setEverOpened((prev) => (prev.has(activeInstanceId) ? prev : new Set(prev).add(activeInstanceId)))
+    function runShortcut(action: string): void {
+      const s = useStore.getState()
+      const tabs = s.browserTabs
+      const activeTabId = s.activeBrowserTabId
+      const inBrowser = s.mainView === 'browser'
+      switch (action) {
+        case 'new-tab':
+          s.openNewBrowserTab()
+          break
+        case 'reopen-tab':
+          s.reopenClosedTab()
+          break
+        case 'close-tab':
+          if (inBrowser && activeTabId) {
+            s.closeBrowserTab(activeTabId)
+          } else if (s.activeInstanceId) {
+            // No es una pestaña cerrable de verdad (vive fija en la barra lateral), pero
+            // Ctrl+W la trata igual que si lo fuera: mata su proceso (deja de estar
+            // "abierta", se descarga de memoria) y salta a la ÚLTIMA red que se estaba
+            // usando antes que ella (no "la siguiente de la lista") — ver closeService en
+            // el store. Si no queda ninguna otra abierta, a la pantalla de "elige una red".
+            reloadFns.current.delete(s.activeInstanceId)
+            s.closeService(s.activeInstanceId)
+          }
+          break
+        case 'next-tab':
+        case 'prev-tab': {
+          if (!inBrowser || tabs.length < 2) break
+          const idx = tabs.findIndex((t) => t.id === activeTabId)
+          const delta = action === 'next-tab' ? 1 : -1
+          const next = tabs[(idx + delta + tabs.length) % tabs.length]
+          s.setActiveBrowserTab(next.id)
+          break
+        }
+        case 'focus-address':
+          if (!inBrowser) {
+            if (tabs.length === 0) s.openNewBrowserTab()
+            else s.setActiveBrowserTab(activeTabId ?? tabs[0].id)
+          }
+          s.focusAddressBar()
+          break
+        case 'back':
+          if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.back()
+          break
+        case 'forward':
+          if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.forward()
+          break
+        case 'reload':
+          if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.reload()
+          else if (s.activeInstanceId) reloadFns.current.get(s.activeInstanceId)?.()
+          break
+      }
     }
-  }, [activeInstanceId])
+
+    // Todo pasa por el proceso principal (ver main/index.ts): intercepta la tecla ANTES
+    // de que llegue al DOM, tanto si el foco está en la propia app como dentro de
+    // cualquier <webview>, y nos la reenvía por IPC — así hay un solo camino y un solo
+    // lugar con la lista de combinaciones, sin dos listeners que puedan desincronizarse.
+    return window.socialite.onShortcut(runShortcut)
+  }, [])
 
   if (!profile) {
     return (
@@ -50,32 +111,49 @@ export default function MainArea(): JSX.Element {
       {isBrowserView ? (
         <BrowserTabBar activeNav={activeBrowserTabId ? browserNavHandles.current.get(activeBrowserTabId) ?? null : null} />
       ) : (
-        <div className="service-toolbar">
-          <div className="toolbar-title">{activeEntry ? activeInstance?.customName || activeEntry.name : 'Socialite'}</div>
-          {activeInstance && activeEntry && (
-            <>
-              <button
-                className="toolbar-icon-btn"
-                title={activeInstance.notificationsEnabled ? 'Silenciar' : 'Activar notificaciones'}
-                onClick={() =>
-                  window.socialite.updateService(profile.id, activeInstance.instanceId, { notificationsEnabled: !activeInstance.notificationsEnabled })
-                }
-              >
-                {activeInstance.notificationsEnabled ? <Bell size={15} /> : <BellOff size={15} />}
-              </button>
-              <button className="toolbar-icon-btn" title="Abrir en el navegador" onClick={() => window.socialite.openExternal(activeEntry.url)}>
-                <ExternalLink size={15} />
-              </button>
-              <button className="toolbar-icon-btn" title="Recargar" onClick={() => reloadFns.current.get(activeInstance.instanceId)?.()}>
-                <RotateCw size={15} />
-              </button>
-            </>
-          )}
-        </div>
+        <>
+          <BrowserTabBar activeNav={null} compact />
+          <div className="service-toolbar">
+            <div className="toolbar-title">{activeEntry ? activeInstance?.customName || activeEntry.name : 'Socialite'}</div>
+            {activeInstance && activeEntry && (
+              <>
+                <button
+                  className="toolbar-icon-btn"
+                  title={activeInstance.notificationsEnabled ? 'Silenciar' : 'Activar notificaciones'}
+                  aria-label={activeInstance.notificationsEnabled ? 'Silenciar notificaciones' : 'Activar notificaciones'}
+                  aria-pressed={activeInstance.notificationsEnabled}
+                  onClick={() =>
+                    window.socialite.updateService(profile.id, activeInstance.instanceId, { notificationsEnabled: !activeInstance.notificationsEnabled })
+                  }
+                >
+                  {activeInstance.notificationsEnabled ? <Bell size={15} /> : <BellOff size={15} />}
+                </button>
+                {activeEntry.embedMode === 'native' && (
+                  <button
+                    className="toolbar-icon-btn"
+                    title={`Abrir ${activeEntry.name} en ventana dedicada (recomendado — Google/Microsoft bloquean el login aquí dentro; esa ventana sí funciona completo, es un navegador real)`}
+                    aria-label={`Abrir ${activeEntry.name} en ventana dedicada de un navegador real`}
+                    onClick={() => window.socialite.loginWithExternalBrowser(profile.id, activeEntry.url)}
+                  >
+                    <LogIn size={15} />
+                  </button>
+                )}
+                <button className="toolbar-icon-btn" title="Abrir en el navegador del sistema" aria-label="Abrir en el navegador del sistema" onClick={() => window.socialite.openExternal(activeEntry.url)}>
+                  <ExternalLink size={15} />
+                </button>
+                <button className="toolbar-icon-btn" title="Recargar" aria-label="Recargar" onClick={() => reloadFns.current.get(activeInstance.instanceId)?.()}>
+                  <RotateCw size={15} />
+                </button>
+              </>
+            )}
+          </div>
+        </>
       )}
 
       <div className="webview-stack">
-        {!isBrowserView && !activeInstanceId && <EmptyState kind="no-service" />}
+        {!isBrowserView && !activeInstanceId && (
+          <EmptyState kind={profile.services.length === 0 ? 'no-service' : 'no-selection'} />
+        )}
         {preloadUrl &&
           profile.services
             .filter((s) => everOpened.has(s.instanceId))
@@ -114,19 +192,21 @@ export default function MainArea(): JSX.Element {
               )
             })}
 
-        {browserTabs.map((tab) => (
-          <BrowserWebview
-            key={tab.id}
-            profileId={profile.id}
-            tab={tab}
-            visible={isBrowserView && tab.id === activeBrowserTabId}
-            onUpdate={(patch) => updateBrowserTab(tab.id, patch)}
-            registerNav={(id, handle) => {
-              browserNavHandles.current.set(id, handle)
-              forceRerender((n) => n + 1)
-            }}
-          />
-        ))}
+        {preloadUrl &&
+          browserTabs.map((tab) => (
+            <BrowserWebview
+              key={tab.id}
+              profileId={profile.id}
+              tab={tab}
+              preloadUrl={preloadUrl}
+              visible={isBrowserView && tab.id === activeBrowserTabId}
+              onUpdate={(patch) => updateBrowserTab(tab.id, patch)}
+              registerNav={(id, handle) => {
+                browserNavHandles.current.set(id, handle)
+                forceRerender((n) => n + 1)
+              }}
+            />
+          ))}
       </div>
     </div>
   )

@@ -20,6 +20,7 @@ const store = new Store<AppState>({
     profiles: defaultProfiles(),
     settings: DEFAULT_SETTINGS,
     extensions: [],
+    customServices: [],
     version: 1
   }
 })
@@ -46,6 +47,27 @@ function migrate(): void {
   }
   if (settings.sidebarCollapsed === undefined) {
     store.set('settings.sidebarCollapsed', DEFAULT_SETTINGS.sidebarCollapsed)
+  }
+  // Ajuste retirado (la actualización ya no usa una carpeta local): se limpia el residuo.
+  if ('devFolderPath' in settings) {
+    store.delete('settings.devFolderPath' as never)
+  }
+  if (settings.externalBrowserPath === undefined) {
+    store.set('settings.externalBrowserPath', DEFAULT_SETTINGS.externalBrowserPath)
+  }
+  if (store.get('customServices') === undefined) {
+    store.set('customServices', [])
+  }
+
+  // Gmail se quitó del catálogo: Google bloquea a propósito el inicio de sesión dentro
+  // de cualquier navegador embebido, sin vía legítima para evitarlo. Se limpian las
+  // instancias que quedaran en perfiles guardados.
+  const current = store.get('profiles')
+  if (current.some((p) => p.services.some((s) => s.catalogId === 'gmail'))) {
+    store.set(
+      'profiles',
+      current.map((p) => ({ ...p, services: p.services.filter((s) => s.catalogId !== 'gmail') }))
+    )
   }
 }
 

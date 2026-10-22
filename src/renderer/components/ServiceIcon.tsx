@@ -12,11 +12,15 @@ function initials(name: string): string {
     .toUpperCase()
 }
 
-// Los SVG de simple-icons no traen `fill` en la raíz: se lo añadimos para poder
-// pintarlos en blanco (currentColor) sobre la insignia de color de marca.
+// Los SVG de simple-icons no traen `fill` ni `width`/`height` en la raíz: sin eso, el
+// navegador los renderiza a su tamaño por defecto (no al del contenedor) y se ven con
+// un recorte/desplazamiento raro. Se los añadimos: currentColor para poder pintarlos en
+// blanco sobre la insignia de color, y 100%/100% para que rellenen el icono exacto.
 function tint(svg: string): string {
-  if (svg.includes('fill="currentColor"')) return svg
-  return svg.replace('<svg ', '<svg fill="currentColor" ')
+  let out = svg
+  if (!out.includes('fill="currentColor"')) out = out.replace('<svg ', '<svg fill="currentColor" ')
+  if (!/\swidth=/.test(out)) out = out.replace('<svg ', '<svg width="100%" height="100%" ')
+  return out
 }
 
 export default function ServiceIcon({
@@ -33,20 +37,22 @@ export default function ServiceIcon({
   const tinted = useMemo(() => (brandSvg ? tint(brandSvg) : null), [brandSvg])
   const r = radius ?? 8
 
-  // 1) Icono de marca embebido (offline, siempre disponible, mismo aspecto para todos).
-  if (tinted) {
+  // 0) Icono ya descargado y guardado (sitios personalizados): funciona sin internet.
+  if (service.iconDataUrl) {
     return (
-      <div
+      <img
         className="service-icon"
-        style={{ width: size, height: size, background: service.color, borderRadius: r, padding: size * 0.22 }}
-        dangerouslySetInnerHTML={{ __html: tinted }}
+        src={service.iconDataUrl}
+        alt={service.name}
+        width={size}
+        height={size}
+        style={{ borderRadius: r, background: 'transparent' }}
       />
     )
   }
 
-  // 2) Sin icono de marca embebido (p.ej. LinkedIn, Slack, Outlook, Skype — su paquete
-  //    de iconos no los incluye por política de marcas registradas): probamos el favicon
-  //    real del sitio, que suele acertar igualmente.
+  // 1) El favicon real del sitio — es el que de verdad reconoces (colores, degradados,
+  //    forma exacta), así que lo intentamos primero mientras haya internet.
   if (!faviconFailed) {
     return (
       <img
@@ -55,8 +61,30 @@ export default function ServiceIcon({
         alt={service.name}
         width={size}
         height={size}
-        style={{ borderRadius: r }}
+        style={{ borderRadius: r, background: 'transparent' }}
         onError={() => setFaviconFailed(true)}
+        onLoad={(e) => {
+          // Cuando Google no tiene el favicon real de un dominio, en vez de fallar la
+          // petición devuelve su icono de "globo" genérico de repuesto — una respuesta
+          // válida (sin error) pero mucho más pequeña que el sz=128 pedido. Si detectamos
+          // eso, lo tratamos igual que un fallo y caemos al logo de marca real que ya
+          // tenemos empaquetado, en vez de quedarnos con el globo genérico.
+          if (e.currentTarget.naturalWidth > 0 && e.currentTarget.naturalWidth < 64) setFaviconFailed(true)
+        }}
+      />
+    )
+  }
+
+  // 2) Sin internet o el favicon no cargó: icono de marca embebido (offline, siempre
+  //    disponible). No todas las marcas están (LinkedIn, Slack, Outlook, Skype — su
+  //    paquete de iconos no las incluye por política de marcas registradas); para esas
+  //    cae al paso 3.
+  if (tinted) {
+    return (
+      <div
+        className="service-icon"
+        style={{ width: size, height: size, background: service.color, borderRadius: r, padding: size * 0.22 }}
+        dangerouslySetInnerHTML={{ __html: tinted }}
       />
     )
   }

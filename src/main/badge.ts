@@ -37,14 +37,6 @@ export function setUnread(instanceId: string, count: number, win: BrowserWindow 
   }
 }
 
-export function clearInstance(instanceId: string, win: BrowserWindow | null): void {
-  setUnread(instanceId, 0, win)
-}
-
 export function removeInstance(instanceId: string): void {
   counts.delete(instanceId)
-}
-
-export function getTotal(): number {
-  return totalCount()
 }

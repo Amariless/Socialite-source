@@ -1,0 +1,61 @@
+import { useEffect, useRef } from 'react'
+import { TriangleAlert } from 'lucide-react'
+import { useStore } from '../state/store'
+import { useEscapeClose } from '../hooks/useEscapeClose'
+
+// Diálogo de confirmación propio de la app — mismo estilo que el resto de modales y
+// sin depender del confirm() del sistema (que cambia de aspecto según el escritorio).
+export default function ConfirmDialog(): JSX.Element | null {
+  const request = useStore((s) => s.confirmRequest)
+  const resolveConfirm = useStore((s) => s.resolveConfirm)
+  if (!request) return null
+  return <Dialog request={request} onResolve={resolveConfirm} />
+}
+
+function Dialog({
+  request,
+  onResolve
+}: {
+  request: NonNullable<ReturnType<typeof useStore.getState>['confirmRequest']>
+  onResolve: (ok: boolean) => void
+}): JSX.Element {
+  const cancelRef = useRef<HTMLButtonElement | null>(null)
+  useEscapeClose(() => onResolve(false))
+
+  // El foco empieza en "Cancelar": una acción destructiva nunca debe quedar a un
+  // Enter de distancia por accidente.
+  useEffect(() => {
+    cancelRef.current?.focus()
+  }, [])
+
+  return (
+    <div className="modal-overlay confirm-overlay" onMouseDown={() => onResolve(false)}>
+      <div
+        className="modal-card confirm-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-message"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="confirm-body">
+          <div className={`confirm-icon${request.danger ? ' danger' : ''}`}>
+            <TriangleAlert size={20} />
+          </div>
+          <div>
+            <h2 id="confirm-title">{request.title}</h2>
+            <p id="confirm-message">{request.message}</p>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button ref={cancelRef} className="btn btn-secondary" onClick={() => onResolve(false)}>
+            Cancelar
+          </button>
+          <button className={`btn ${request.danger ? 'btn-danger-solid' : 'btn-primary'}`} onClick={() => onResolve(true)}>
+            {request.confirmLabel ?? 'Aceptar'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Profile } from '../../shared/types'
 import { useStore } from '../state/store'
 import { PROFILE_ICON_KEYS, COLOR_ICON_KEYS, DEFAULT_PROFILE_ICON, ProfileIcon, colorIconKey } from '../profileIcons'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 const COLOR_PRESETS = ['#6C5CE7', '#0094FF', '#22C55E', '#F5A524', '#FF4D4F', '#EC4899', '#14B8A6', '#8B5CF6']
 
@@ -12,6 +13,7 @@ export default function ProfileModal({
   profile: Profile | null
   onClose: () => void
 }): JSX.Element {
+  useEscapeClose(onClose)
   const [name, setName] = useState(profile?.name ?? '')
   const [icon, setIcon] = useState(profile?.icon ?? DEFAULT_PROFILE_ICON)
   const [color, setColor] = useState(profile?.color ?? COLOR_PRESETS[0])
@@ -40,9 +42,9 @@ export default function ProfileModal({
 
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal-card" style={{ width: 460 }} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 460 }} role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>{profile ? 'Editar perfil' : 'Nuevo perfil'}</h2>
+          <h2 id="profile-modal-title">{profile ? 'Editar perfil' : 'Nuevo perfil'}</h2>
         </div>
         <div className="modal-body">
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 20 }}>
@@ -81,6 +83,8 @@ export default function ProfileModal({
                 onClick={() => setIcon(key)}
                 className="btn-secondary"
                 title={key}
+                aria-label={`Icono ${key}`}
+                aria-pressed={icon === key}
                 style={{
                   aspectRatio: '1',
                   borderRadius: 10,
@@ -111,6 +115,8 @@ export default function ProfileModal({
                   onClick={() => setIcon(value)}
                   className="btn-secondary"
                   title={key}
+                  aria-label={`Icono a color ${key}`}
+                  aria-pressed={selected}
                   style={{
                     aspectRatio: '1',
                     borderRadius: 10,
@@ -137,6 +143,8 @@ export default function ProfileModal({
               <button
                 key={c}
                 onClick={() => setColor(c)}
+                aria-label={`Color ${c}`}
+                aria-pressed={color === c}
                 style={{
                   width: 30,
                   height: 30,

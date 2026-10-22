@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView } from 'electron'
 import { join } from 'path'
+import { attachContextMenu } from './contextMenu'
 
 // Vistas embebidas "de verdad" (WebContentsView, el reemplazo moderno de <webview> que
 // recomienda el propio Electron) para servicios que bloquean el inicio de sesión dentro
@@ -10,7 +11,11 @@ import { join } from 'path'
 interface Entry {
   view: WebContentsView
   instanceId: string
+  lastBounds: { x: number; y: number; width: number; height: number }
+  visible: boolean
 }
+
+const ZERO_BOUNDS = { x: 0, y: 0, width: 0, height: 0 }
 
 const views = new Map<string, Entry>()
 
@@ -18,7 +23,7 @@ function preloadPath(): string {
   return join(__dirname, '../preload/nativeview.js')
 }
 
-export function createNativeView(win: BrowserWindow, instanceId: string, partition: string, url: string, userAgent: string): void {
+export function createNativeView(win: BrowserWindow, profileId: string, instanceId: string, partition: string, url: string, userAgent: string): void {
   if (views.has(instanceId)) return
 
   const view = new WebContentsView({
@@ -31,17 +36,38 @@ export function createNativeView(win: BrowserWindow, instanceId: string, partiti
       additionalArguments: [`--socialite-instance=${instanceId}`]
     }
   })
+  // Importante: además de setVisible(false), la ponemos a tamaño cero. Ocultar una
+  // WebContentsView detiene el dibujo, pero en algunas versiones de Electron NO retira
+  // la vista del "hit testing" del ratón — se queda invisible pero sigue capturando
+  // los clics de lo que sea que esté debajo (webviews de otras redes, en nuestro caso),
+  // dejando la app entera sin poder interactuar con nada más). Ponerla a 0x0 lo evita
+  // por completo, pase lo que pase con setVisible.
+  view.setBounds(ZERO_BOUNDS)
   view.setVisible(false)
+  // Igual que con los <webview>: sin esto, Chromium frena los timers en cuanto la vista
+  // queda oculta (que es su estado normal salvo cuando el usuario la tiene abierta),
+  // lo que puede desconectar sesiones que dependen de una conexión persistente.
+  view.webContents.setBackgroundThrottling(false)
   view.webContents.setUserAgent(userAgent)
   view.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
     view.webContents.loadURL(targetUrl)
     return { action: 'deny' }
   })
+  attachContextMenu(view.webContents, (targetUrl) => win.webContents.send('browser:open-tab', targetUrl))
+  // Ver el porqué en main/index.ts (mismo mecanismo para los <webview>): un clic en una
+  // notificación de Gmail/Outlook hace que su página llame a algo como window.focus(),
+  // que es la señal más cercana disponible a "quiero ver esto" sin automatizar el sitio.
+  view.webContents.on('focus', () => {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    win.webContents.send('service:request-focus', profileId, instanceId)
+  })
 
   win.contentView.addChildView(view)
   view.webContents.loadURL(url)
 
-  views.set(instanceId, { view, instanceId })
+  views.set(instanceId, { view, instanceId, lastBounds: ZERO_BOUNDS, visible: false })
 
   win.once('closed', () => {
     views.delete(instanceId)
@@ -49,11 +75,23 @@ export function createNativeView(win: BrowserWindow, instanceId: string, partiti
 }
 
 export function setNativeViewBounds(instanceId: string, bounds: { x: number; y: number; width: number; height: number }): void {
-  views.get(instanceId)?.view.setBounds(bounds)
+  const entry = views.get(instanceId)
+  if (!entry) return
+  entry.lastBounds = bounds
+  if (entry.visible) entry.view.setBounds(bounds)
 }
 
 export function setNativeViewVisible(instanceId: string, visible: boolean): void {
-  views.get(instanceId)?.view.setVisible(visible)
+  const entry = views.get(instanceId)
+  if (!entry) return
+  entry.visible = visible
+  if (visible) {
+    entry.view.setBounds(entry.lastBounds)
+    entry.view.setVisible(true)
+  } else {
+    entry.view.setVisible(false)
+    entry.view.setBounds(ZERO_BOUNDS)
+  }
 }
 
 export function reloadNativeView(instanceId: string): void {
@@ -67,12 +105,12 @@ export function resetNativeView(instanceId: string, url: string): void {
 export function destroyNativeView(win: BrowserWindow, instanceId: string): void {
   const entry = views.get(instanceId)
   if (!entry) return
+  // Quitarla de contentView es lo único que hace falta — WebContents no tiene un
+  // método close() público; Electron libera el proceso al perder toda referencia.
   win.contentView.removeChildView(entry.view)
-  ;(entry.view.webContents as unknown as { close?: () => void }).close?.()
   views.delete(instanceId)
 }
 
 export function hasNativeView(instanceId: string): boolean {
   return views.has(instanceId)
 }
-

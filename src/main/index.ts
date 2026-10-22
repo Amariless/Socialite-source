@@ -1,16 +1,22 @@
-import { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage, globalShortcut, nativeTheme } from 'electron'
+import { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage, globalShortcut, nativeTheme, desktopCapturer, net } from 'electron'
 import type { Session } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { existsSync, readFileSync, writeFileSync, unlinkSync, readlinkSync } from 'fs'
+import { spawn } from 'child_process'
 import { is } from './is'
 import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
-import { CATALOG, getCatalogEntry } from '../shared/catalog'
-import type { AppState, Profile, ServiceInstance, DetectedExtension } from '../shared/types'
+import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
+import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService } from '../shared/types'
+import { BROWSER_TAB_INSTANCE_ID } from '../shared/types'
 import { nanoid } from 'nanoid'
 import * as badge from './badge'
 import * as extensions from './extensions'
 import * as nativeViews from './nativeViews'
+import { attachContextMenu } from './contextMenu'
+import { detectInstalledBrowsers } from './browserDetect'
+import * as updater from './updater'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -23,10 +29,75 @@ function broadcastState(): void {
   }
 }
 
-store.onDidAnyChange(() => broadcastState())
+registerCustomCatalog(store.get('customServices'))
+store.onDidAnyChange(() => {
+  registerCustomCatalog(store.get('customServices'))
+  broadcastState()
+})
 
 function partitionFor(profileId: string, instanceId: string): string {
   return `persist:${profileId}__${instanceId}`
+}
+
+// Descarga el favicon de un sitio y lo devuelve como data URL, para guardarlo junto al
+// sitio personalizado: así el icono sigue ahí sin internet (antes se pedía a Google
+// cada vez que se abría la app y desaparecía si no había conexión).
+async function fetchIconDataUrl(domain: string, siteUrl: string): Promise<string | undefined> {
+  const candidates = [
+    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`,
+    new URL('/favicon.ico', siteUrl).toString()
+  ]
+  for (const src of candidates) {
+    try {
+      const res = await net.fetch(src, { signal: AbortSignal.timeout(8000) })
+      if (!res.ok) continue
+      const buf = Buffer.from(await res.arrayBuffer())
+      const img = nativeImage.createFromBuffer(buf)
+      // Google devuelve un globo genérico pequeño cuando no tiene el icono real.
+      if (img.isEmpty() || img.getSize().width < 32) continue
+      return `data:image/png;base64,${img.toPNG().toString('base64')}`
+    } catch {
+      /* sin conexión o sitio caído: probamos el siguiente */
+    }
+  }
+  return undefined
+}
+
+// Sitios personalizados que se crearon sin conexión (o antes de existir esta función)
+// y todavía no tienen su icono guardado: se reintenta al arrancar.
+async function cacheMissingCustomIcons(): Promise<void> {
+  const list = store.get('customServices')
+  let changed = false
+  const next = await Promise.all(
+    list.map(async (c) => {
+      if (c.iconDataUrl) return c
+      const iconDataUrl = await fetchIconDataUrl(c.domain, c.url)
+      if (!iconDataUrl) return c
+      changed = true
+      return { ...c, iconDataUrl }
+    })
+  )
+  if (changed) store.set('customServices', next)
+}
+
+// Atajos "de navegador" (Ctrl+T, Ctrl+W...) reconocidos tanto si el foco está en la
+// propia app como dentro de un <webview> (ver el porqué del segundo caso en
+// did-attach-webview, más abajo). Centralizado en un solo sitio para no tener dos
+// listas de combinaciones que se puedan desincronizar.
+function browserShortcutFromInput(input: Electron.Input): string | null {
+  if (input.type !== 'keyDown') return null
+  const cmd = input.control || input.meta
+  const key = input.key.toLowerCase()
+  if (cmd && key === 't' && !input.shift) return 'new-tab'
+  if (cmd && key === 't' && input.shift) return 'reopen-tab'
+  if (cmd && key === 'w') return 'close-tab'
+  if (cmd && key === 'l') return 'focus-address'
+  if (cmd && key === 'r') return 'reload'
+  if (cmd && key === 'tab' && !input.shift) return 'next-tab'
+  if (cmd && key === 'tab' && input.shift) return 'prev-tab'
+  if (input.alt && key === 'arrowleft') return 'back'
+  if (input.alt && key === 'arrowright') return 'forward'
+  return null
 }
 
 // Concedido/denegado en vivo, según el interruptor de la red, el maestro global y "No
@@ -44,13 +115,32 @@ function isNotificationAllowedForInstance(instanceId: string): boolean {
   return true
 }
 
-const ALWAYS_ALLOWED_PERMISSIONS = ['media', 'clipboard-sanitized-write', 'fullscreen', 'pointerLock']
+const ALWAYS_ALLOWED_PERMISSIONS = ['clipboard-sanitized-write', 'fullscreen', 'pointerLock']
+// Cámara/micrófono se auto-conceden para el catálogo curado (Discord, Teams, Meet…)
+// pero NO para las pestañas de navegador libres, que pueden ir a cualquier URL — ahí
+// cualquier sitio al que navegues obtendría cámara/mic sin ningún aviso real.
+const TRUSTED_ONLY_PERMISSIONS = ['media']
+
+// profileId/instanceId de cada sesión creada, para poder ir "hacia atrás" desde un
+// webContents (p.ej. cuando gana el foco por un clic en una notificación) hasta saber
+// qué red y qué perfil es — sin tener que parsear la cadena de la partición, que podría
+// ser ambigua si algún id generado contuviera el separador "__".
+const partitionMeta = new Map<string, { profileId: string; instanceId: string }>()
+
+function metaForSession(ses: Session): { profileId: string; instanceId: string } | null {
+  for (const [partition, meta] of partitionMeta) {
+    if (partitionSessions.get(partition) === ses) return meta
+  }
+  return null
+}
 
 // Configura filtrado de rastreadores + permisos + extensiones por partición, una sola vez por partición.
-function configurePartition(partition: string, instanceId: string): void {
+function configurePartition(partition: string, profileId: string, instanceId: string): void {
   if (partitionSessions.has(partition)) return
   const ses = session.fromPartition(partition)
   partitionSessions.set(partition, ses)
+  partitionMeta.set(partition, { profileId, instanceId })
+  const isAdHocBrowserTab = instanceId === BROWSER_TAB_INSTANCE_ID
 
   ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
     const blockTrackers = store.get('settings').blockTrackers
@@ -66,17 +156,30 @@ function configurePartition(partition: string, instanceId: string): void {
       callback(isNotificationAllowedForInstance(instanceId))
       return
     }
+    if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) {
+      callback(!isAdHocBrowserTab)
+      return
+    }
     callback(ALWAYS_ALLOWED_PERMISSIONS.includes(permission))
   })
 
   ses.setPermissionCheckHandler((_webContents, permission) => {
     if (permission === 'notifications') return isNotificationAllowedForInstance(instanceId)
+    if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) return !isAdHocBrowserTab
     return ALWAYS_ALLOWED_PERMISSIONS.includes(permission)
   })
 
-  ses.setDisplayMediaRequestHandler?.((_request, callback) => {
-    // Permite compartir pantalla en apps de videollamada (Teams/Meet/Discord) sin prompts rotos.
-    callback({})
+  ses.setDisplayMediaRequestHandler?.(async (_request, callback) => {
+    // Antes esto devolvía callback({}) — sin una fuente real, compartir pantalla en
+    // Discord/Teams/Meet fallaba en silencio pese a que el comentario decía que
+    // "funcionaba". Compartimos directamente la pantalla principal (sin selector de
+    // ventana: es la solución más simple que de verdad comparte algo).
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'] })
+      callback(sources[0] ? { video: sources[0], audio: 'loopback' } : {})
+    } catch {
+      callback({})
+    }
   })
 
   ses.setUserAgent(app.userAgentFallback)
@@ -125,8 +228,45 @@ function applyLoginItemSettings(): void {
   app.setLoginItemSettings({ openAtLogin: startAtLogin, openAsHidden: true })
 }
 
+// En dev corremos directo desde la carpeta del proyecto (build/icon-256.png existe ahí
+// mismo); en el paquete instalado (pacman/AppImage/deb) esa carpeta no viaja con la app
+// — por eso el icono de la bandeja se veía en blanco. electron-builder copia una copia a
+// resources/ vía "extraResources" (ver package.json), y la buscamos ahí cuando corresponde.
+function iconPath(): string {
+  if (app.isPackaged) return join(process.resourcesPath, 'icon-256.png')
+  return join(__dirname, '../../build/icon-256.png')
+}
+
+// Google (y Microsoft) bloquean el inicio de sesión dentro de navegadores embebidos
+// como Electron — es una política antiphishing deliberada, no algo que se arregle
+// imitando mejor a Chrome. La única forma legítima de que acepten el login es que sea
+// un navegador de verdad. Por eso, para esto en concreto, lanzamos un navegador
+// Chromium real instalado en el sistema (Brave, Chrome, Edge...) en "modo app" (sin
+// barra de direcciones ni pestañas, como si fuera una ventana nativa más), con un
+// perfil propio por cada perfil de Socialite — así la sesión de Google queda guardada
+// y compartida dentro de ese mismo perfil, sin tocar tu navegador normal para nada.
+function resolveExternalBrowserPath(): string | null {
+  const configured = store.get('settings').externalBrowserPath
+  if (configured && existsSync(configured)) return configured
+  return detectInstalledBrowsers()[0]?.path ?? null
+}
+
+function launchAppModeBrowser(profileId: string, url: string): void {
+  const browserPath = resolveExternalBrowserPath()
+  if (!browserPath) {
+    dialog.showErrorBox(
+      'No encontré ningún navegador',
+      'No detecté Chrome, Brave, Edge, Vivaldi, Opera ni Chromium instalados. Instala uno, o elegilo a mano en Ajustes → General.'
+    )
+    return
+  }
+  const profileDir = join(app.getPath('userData'), 'external-browser-profiles', profileId)
+  const child = spawn(browserPath, [`--app=${url}`, `--user-data-dir=${profileDir}`], { detached: true, stdio: 'ignore' })
+  child.unref()
+}
+
 function createTray(): void {
-  const icon = nativeImage.createFromPath(join(__dirname, '../../build/icon-256.png')).resize({ width: 32, height: 32 })
+  const icon = nativeImage.createFromPath(iconPath()).resize({ width: 32, height: 32 })
   tray = new Tray(icon)
   tray.setToolTip('Socialite')
   const menu = Menu.buildFromTemplate([
@@ -163,7 +303,7 @@ function createWindow(): void {
     show: false,
     frame: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111218' : '#ffffff',
-    icon: join(__dirname, '../../build/icon-256.png'),
+    icon: iconPath(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -175,6 +315,65 @@ function createWindow(): void {
   })
 
   Menu.setApplicationMenu(null)
+
+  // Sin esto, Chromium limita agresivamente los timers de cualquier <webview> que no
+  // esté visible (aunque siga "abierto" de fondo, incluida la ventana minimizada o en
+  // la bandeja). WhatsApp Web depende de un websocket con heartbeat constante para
+  // mantener la sesión enlazada; si se limita el tiempo suficiente, el socket muere,
+  // WhatsApp lo trata como una desconexión real y al volver hay que recargar todo — y,
+  // si pasa demasiado tiempo así, cierra la sesión y pide escanear el QR de nuevo.
+  mainWindow.webContents.on('did-attach-webview', (_e, webContents) => {
+    webContents.setBackgroundThrottling(false)
+    attachContextMenu(webContents, (url) => mainWindow?.webContents.send('browser:open-tab', url))
+    // Un enlace que la propia página intenta abrir en pestaña/ventana nueva
+    // (target=_blank, window.open(), "compartir esto"...) — en vez de dejar que
+    // Electron abra una ventana nativa aparte, lo mandamos al panel de pestañas de
+    // navegador de la propia app, como haría cualquier navegador normal. Aplica igual
+    // a las redes del catálogo que a las pestañas de navegador (una pestaña puede abrir
+    // otra). Ojo: esto solo cubre enlaces que la página abre con target=_blank/
+    // window.open() — un sitio que navega en el mismo marco (o maneja el clic con su
+    // propio router, como algunos enlaces de WhatsApp) no pasa por aquí; para ESE caso
+    // el menú de clic derecho ("Abrir enlace en nueva pestaña") es la vía universal,
+    // igual que en cualquier navegador real.
+    webContents.setWindowOpenHandler(({ url }) => {
+      mainWindow?.webContents.send('browser:open-tab', url)
+      return { action: 'deny' }
+    })
+    // Los atajos de teclado normales de un navegador (Ctrl+T, Ctrl+W...) los interpreta
+    // el renderer — pero un <webview> es un proceso de contenido aparte: si el foco está
+    // dentro (escribiendo en WhatsApp, por ejemplo), esas teclas nunca le llegan al
+    // `window` de nuestra propia página. Los interceptamos aquí, en el propio guest,
+    // ANTES de que el sitio los reciba, y se los reenviamos al renderer para que decida
+    // qué hacer (sabe si estás en una pestaña de navegador o en una red, y cuál).
+    webContents.on('before-input-event', (event, input) => {
+      const action = browserShortcutFromInput(input)
+      if (!action) return
+      event.preventDefault()
+      mainWindow?.webContents.send('shortcut:action', action)
+    })
+    // No interceptamos la Notification API (ver preload/webview.ts), así que el clic en
+    // una notificación lo maneja el propio sitio — casi todos llaman a algo como
+    // `window.focus()` sobre su propia página al hacer clic. Cuando eso pasa en una red
+    // que ahora mismo NO se está mostrando, lo tomamos como "quiere ver esto" — traemos
+    // la ventana al frente y le pedimos al renderer que cambie a esa red (y de perfil,
+    // si hace falta). Es lo más parecido a un "responder desde la notificación" que se
+    // puede lograr sin automatizar el DOM de cada red.
+    webContents.on('focus', () => {
+      const meta = metaForSession(webContents.session)
+      if (!meta || meta.instanceId === BROWSER_TAB_INSTANCE_ID) return
+      showWindow()
+      mainWindow?.webContents.send('service:request-focus', meta.profileId, meta.instanceId)
+    })
+  })
+
+  // Mismo interceptor que arriba, para cuando el foco está en la propia app (la barra
+  // lateral, un modal...) y no dentro de ningún <webview>.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    const action = browserShortcutFromInput(input)
+    if (!action) return
+    event.preventDefault()
+    mainWindow?.webContents.send('shortcut:action', action)
+  })
 
   mainWindow.on('ready-to-show', () => mainWindow?.show())
 
@@ -287,7 +486,13 @@ function registerIpc(): void {
     const profile = profiles.find((p) => p.id === profileId)
     if (!profile) return
     const byId = new Map(profile.services.map((s) => [s.instanceId, s]))
-    profile.services = orderedInstanceIds.map((id, i) => ({ ...(byId.get(id) as ServiceInstance), order: i })).filter(Boolean)
+    // OJO: filtrar los ids desconocidos ANTES de armar el objeto — si se hiciera
+    // filter(Boolean) después de un spread de "undefined" (...undefined) el
+    // resultado es {} (un objeto, no undefined), que Boolean() no descarta: quedaba
+    // un servicio corrupto sin instanceId/catalogId guardado en el perfil.
+    profile.services = orderedInstanceIds
+      .filter((id) => byId.has(id))
+      .map((id, i) => ({ ...(byId.get(id) as ServiceInstance), order: i }))
     store.set('profiles', profiles.map((p) => (p.id === profileId ? profile : p)))
   })
 
@@ -307,7 +512,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('webview:register-partition', (_e, profileId: string, instanceId: string) => {
-    configurePartition(partitionFor(profileId, instanceId), instanceId)
+    configurePartition(partitionFor(profileId, instanceId), profileId, instanceId)
     return partitionFor(profileId, instanceId)
   })
 
@@ -319,8 +524,8 @@ function registerIpc(): void {
   ipcMain.handle('nativeview:create', (_e, profileId: string, instanceId: string, url: string) => {
     if (!mainWindow) return
     const partition = partitionFor(profileId, instanceId)
-    configurePartition(partition, instanceId)
-    nativeViews.createNativeView(mainWindow, instanceId, partition, url, app.userAgentFallback)
+    configurePartition(partition, profileId, instanceId)
+    nativeViews.createNativeView(mainWindow, profileId, instanceId, partition, url, app.userAgentFallback)
   })
 
   ipcMain.on('nativeview:set-bounds', (_e, instanceId: string, bounds: { x: number; y: number; width: number; height: number }) => {
@@ -342,6 +547,10 @@ function registerIpc(): void {
   ipcMain.on('nativeview:unread-update', (_e, instanceId: string, count: number) => {
     badge.setUnread(instanceId, count, mainWindow)
     mainWindow?.webContents.send('nativeview:unread-changed', instanceId, count)
+  })
+
+  ipcMain.on('nativeview:open-link', (_e, url: string) => {
+    mainWindow?.webContents.send('browser:open-tab', url)
   })
 
   ipcMain.handle('dnd:is-active', () => isWithinDnd())
@@ -394,6 +603,61 @@ function registerIpc(): void {
 
   ipcMain.handle('catalog:get', () => CATALOG)
 
+  // --- Sitios personalizados (redes/páginas que no están en el catálogo curado) ---
+  ipcMain.handle('customService:add', async (_e, data: { name: string; url: string }) => {
+    const name = data.name.trim()
+    if (!name) throw new Error('Ponle un nombre al sitio')
+    const rawUrl = data.url.trim()
+    if (!rawUrl) throw new Error('Ponle una URL al sitio')
+    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
+    let domain: string
+    try {
+      domain = new URL(url).hostname
+    } catch {
+      throw new Error('Esa URL no parece válida')
+    }
+    // Un color estable a partir del dominio, para que cada sitio personalizado se vea
+    // distinto sin tener que pedirle uno al usuario (mantiene el formulario simple).
+    const palette = ['#6C5CE7', '#00B894', '#0984E3', '#E17055', '#D63031', '#0097E6', '#E84393', '#00A8A8', '#F0932B', '#575FCF']
+    let hash = 0
+    for (const ch of domain) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+    const entry: CatalogService = {
+      id: `custom-${nanoid(8)}`,
+      name,
+      url,
+      domain,
+      category: 'Personalizado',
+      color: palette[hash % palette.length],
+      notifSupport: 'good',
+      iconDataUrl: await fetchIconDataUrl(domain, url)
+    }
+    const customServices = [...store.get('customServices'), entry]
+    store.set('customServices', customServices)
+    return entry
+  })
+
+  // Borra un sitio personalizado del todo: de la lista y de todos los perfiles donde
+  // estuviera añadido (con sus sesiones, badges y vistas nativas).
+  ipcMain.handle('customService:remove', async (_e, catalogId: string) => {
+    if (!catalogId.startsWith('custom-')) return
+    const profiles = store.get('profiles')
+    for (const profile of profiles) {
+      for (const inst of profile.services.filter((s) => s.catalogId === catalogId)) {
+        badge.removeInstance(inst.instanceId)
+        badge.setUnread(inst.instanceId, 0, mainWindow)
+        const partition = partitionFor(profile.id, inst.instanceId)
+        partitionSessions.delete(partition)
+        extensions.forgetSession(partition)
+        if (mainWindow && nativeViews.hasNativeView(inst.instanceId)) nativeViews.destroyNativeView(mainWindow, inst.instanceId)
+        // Los datos de sesión de ese sitio ya no tienen dueño: se limpian.
+        void session.fromPartition(partition).clearStorageData().catch(() => undefined)
+      }
+      profile.services = profile.services.filter((s) => s.catalogId !== catalogId)
+    }
+    store.set('profiles', profiles)
+    store.set('customServices', store.get('customServices').filter((c) => c.id !== catalogId))
+  })
+
   // --- Extensiones (bloqueadores de anuncios y similares) ---
   ipcMain.handle('extensions:list', () => store.get('extensions'))
 
@@ -439,6 +703,26 @@ function registerIpc(): void {
     extensions.toggleExtension(id, enabled)
     await resyncAllExtensions()
   })
+
+  // --- Navegador externo real, para inicios de sesión que Google/Microsoft bloquean
+  // dentro de un navegador embebido (ver launchAppModeBrowser más arriba) ---
+  ipcMain.handle('browser:detect-installed', () => detectInstalledBrowsers())
+
+  ipcMain.handle('browser:pick-custom', async () => {
+    if (!mainWindow) return null
+    const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Selecciona el ejecutable de tu navegador',
+      properties: ['openFile']
+    })
+    if (canceled || filePaths.length === 0) return null
+    return filePaths[0]
+  })
+
+  ipcMain.on('service:login-external-browser', (_e, profileId: string, url: string) => {
+    launchAppModeBrowser(profileId, url)
+  })
+
+  updater.registerUpdaterIpc(() => mainWindow, () => { isQuitting = true })
 }
 
 function registerGlobalShortcuts(): void {
@@ -452,27 +736,95 @@ function registerGlobalShortcuts(): void {
   })
 }
 
-app.whenReady().then(() => {
-  app.userAgentFallback = sanitizedUserAgent()
-  ensureActiveProfile()
-  applyLoginItemSettings()
-  createWindow()
-  createTray()
-  registerIpc()
-  registerGlobalShortcuts()
+function pidFilePath(): string {
+  return join(app.getPath('userData'), 'socialite.pid')
+}
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-    else showWindow()
+// requestSingleInstanceLock() por sí solo debería bastar, pero en la práctica llegaron
+// a convivir dos procesos completos de Socialite (probablemente porque una
+// reinstalación del paquete reemplazó el binario mientras la instancia anterior seguía
+// viva, oculta en la bandeja, y el candado de Electron no lo detectó). Añadimos un
+// segundo cerrojo, más tosco pero infalible: un archivo con el PID de quien tiene la
+// app abierta ahora mismo. En Linux, además, comprobamos vía /proc que ese PID sigue
+// siendo de verdad un proceso de Socialite y no otro programa cualquiera que haya
+// reciclado ese número tras un reinicio.
+function anotherInstanceIsAlive(): boolean {
+  let pid: number
+  try {
+    pid = parseInt(readFileSync(pidFilePath(), 'utf-8').trim(), 10)
+  } catch {
+    return false // no hay archivo de PID todavía: es la primera vez que se abre
+  }
+  if (!pid || pid === process.pid) return false
+  try {
+    process.kill(pid, 0) // no mata nada (señal 0): lanza si ese PID ya no existe
+  } catch {
+    return false
+  }
+  if (process.platform === 'linux') {
+    try {
+      return readlinkSync(`/proc/${pid}/exe`).toLowerCase().includes('socialite')
+    } catch {
+      return false // no pudimos confirmar de quién es ese PID -> lo damos por muerto
+    }
+  }
+  return true
+}
+
+function writeOwnPidFile(): void {
+  try {
+    writeFileSync(pidFilePath(), String(process.pid))
+  } catch (err) {
+    console.warn('[Socialite] no se pudo escribir el archivo de PID:', err)
+  }
+}
+
+function removeOwnPidFile(): void {
+  try {
+    unlinkSync(pidFilePath())
+  } catch {
+    // nada que borrar
+  }
+}
+
+// Solo una instancia a la vez: además de ser confuso tener varios iconos en la
+// bandeja, dos procesos escribiendo a la vez sobre la misma sesión de Chromium en disco
+// (mismo perfil de WhatsApp/Gmail/etc) puede corromperla y causar cierres de sesión
+// o comportamientos erráticos sin motivo aparente.
+const gotSingleInstanceLock = app.requestSingleInstanceLock() && !anotherInstanceIsAlive()
+
+if (!gotSingleInstanceLock) {
+  app.releaseSingleInstanceLock()
+  app.quit()
+} else {
+  writeOwnPidFile()
+  app.on('second-instance', () => showWindow())
+
+  app.whenReady().then(() => {
+    app.userAgentFallback = sanitizedUserAgent()
+    ensureActiveProfile()
+    applyLoginItemSettings()
+    createWindow()
+    createTray()
+    registerIpc()
+    registerGlobalShortcuts()
+    void cacheMissingCustomIcons()
+    updater.startAutoUpdateChecks()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      else showWindow()
+    })
   })
-})
 
-app.on('before-quit', () => { isQuitting = true })
+  app.on('before-quit', () => { isQuitting = true })
 
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll()
-})
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll()
+    removeOwnPidFile()
+  })
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

@@ -30,17 +30,6 @@ export const CATALOG: CatalogService[] = [
 
   // Correo
   {
-    id: 'gmail',
-    name: 'Gmail',
-    url: 'https://mail.google.com/mail/u/0/',
-    domain: 'mail.google.com',
-    category: 'Correo',
-    color: '#EA4335',
-    notifSupport: 'good',
-    embedMode: 'native',
-    notes: 'Se abre en una vista nativa (no la técnica normal) para que Google no bloquee el inicio de sesión.'
-  },
-  {
     id: 'outlook',
     name: 'Outlook',
     url: 'https://outlook.live.com/mail/',
@@ -84,8 +73,20 @@ export const CATALOG: CatalogService[] = [
   { id: 'soundcloud', name: 'SoundCloud', url: 'https://soundcloud.com', domain: 'soundcloud.com', category: 'Música', color: '#FF5500', notifSupport: 'none' }
 ]
 
-export function getCatalogEntry(id: string): CatalogService | undefined {
-  return CATALOG.find((c) => c.id === id)
+// Sitios que el usuario agregó a mano (ver "Añadir sitio personalizado"). Main y
+// renderer cargan este módulo por separado (cada uno con su propia copia), así que
+// cada proceso registra su lista al arrancar y cada vez que cambia el estado — ver
+// registerCustomCatalog en main/index.ts y en renderer/state/store.ts.
+let customCatalog: CatalogService[] = []
+
+export function registerCustomCatalog(list: CatalogService[]): void {
+  customCatalog = list
 }
 
-export const CATEGORIES = Array.from(new Set(CATALOG.map((c) => c.category)))
+export function getCatalogEntry(id: string): CatalogService | undefined {
+  return CATALOG.find((c) => c.id === id) ?? customCatalog.find((c) => c.id === id)
+}
+
+// "Personalizado" va siempre al final, aunque esté vacío — AddServiceModal ya oculta
+// las categorías sin resultados, así que no se nota hasta que el usuario agrega algo.
+export const CATEGORIES = [...Array.from(new Set(CATALOG.map((c) => c.category))), 'Personalizado']

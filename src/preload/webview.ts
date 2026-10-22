@@ -49,3 +49,33 @@ function watchTitle(): void {
 
 window.addEventListener('DOMContentLoaded', watchTitle)
 if (document.readyState !== 'loading') watchTitle()
+
+// Enlaces a otro sitio → pestaña de navegador de la app, con un clic normal (no solo
+// clic derecho). No podemos confiar en window.open()/target=_blank: varias páginas
+// (WhatsApp Web entre ellas) manejan el clic con su propio router en vez de dejar que
+// el enlace navegue de verdad, así que nunca llega a pedirle una ventana nueva a
+// Electron. En cambio, un clic real SIEMPRE dispara este evento del DOM — lo
+// interceptamos en fase de captura (antes de que el propio sitio lo procese) y, si el
+// enlace apunta a OTRO origen (no al propio sitio: eso sigue navegando normal, como
+// dentro de Gmail o WhatsApp), avisamos al host para que lo abra como pestaña.
+document.addEventListener(
+  'click',
+  (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    const target = e.target as Element | null
+    const link = target?.closest?.('a[href]') as HTMLAnchorElement | null
+    if (!link) return
+    let url: URL
+    try {
+      url = new URL(link.href, document.baseURI)
+    } catch {
+      return
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return
+    if (url.origin === location.origin) return
+    e.preventDefault()
+    e.stopPropagation()
+    ipcRenderer.sendToHost('socialite:open-link', url.href)
+  },
+  true
+)

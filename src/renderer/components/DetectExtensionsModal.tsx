@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { X, Download, Check } from 'lucide-react'
 import type { DetectedExtension } from '../../shared/types'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 export default function DetectExtensionsModal({ onClose, onImported }: { onClose: () => void; onImported: () => void }): JSX.Element {
+  useEscapeClose(onClose)
   const [loading, setLoading] = useState(true)
   const [items, setItems] = useState<DetectedExtension[]>([])
   const [importing, setImporting] = useState<Set<string>>(new Set())
@@ -28,10 +30,10 @@ export default function DetectExtensionsModal({ onClose, onImported }: { onClose
 
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal-card" style={{ width: 560 }} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 560 }} role="dialog" aria-modal="true" aria-labelledby="detect-ext-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>Extensiones detectadas</h2>
-          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>
+          <h2 id="detect-ext-title">Extensiones detectadas</h2>
+          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">
             <X size={16} />
           </button>
         </div>

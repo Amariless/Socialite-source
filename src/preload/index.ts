@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension } from '../shared/types'
+import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus } from '../shared/types'
 
 const api = {
   getState: (): Promise<AppState> => ipcRenderer.invoke('app:get-state'),
@@ -47,6 +47,21 @@ const api = {
   reportUnread: (instanceId: string, count: number) => ipcRenderer.send('unread:update', instanceId, count),
 
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+  onOpenBrowserTab: (cb: (url: string) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, url: string): void => cb(url)
+    ipcRenderer.on('browser:open-tab', listener)
+    return () => ipcRenderer.removeListener('browser:open-tab', listener)
+  },
+  onShortcut: (cb: (action: string) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, action: string): void => cb(action)
+    ipcRenderer.on('shortcut:action', listener)
+    return () => ipcRenderer.removeListener('shortcut:action', listener)
+  },
+  onRequestServiceFocus: (cb: (profileId: string, instanceId: string) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, profileId: string, instanceId: string): void => cb(profileId, instanceId)
+    ipcRenderer.on('service:request-focus', listener)
+    return () => ipcRenderer.removeListener('service:request-focus', listener)
+  },
 
   minimize: () => ipcRenderer.send('window:minimize'),
   toggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
@@ -63,6 +78,8 @@ const api = {
   importConfig: (): Promise<boolean> => ipcRenderer.invoke('app:import-config'),
 
   getCatalog: () => ipcRenderer.invoke('catalog:get'),
+  addCustomService: (data: { name: string; url: string }): Promise<CatalogService> => ipcRenderer.invoke('customService:add', data),
+  removeCustomService: (catalogId: string): Promise<void> => ipcRenderer.invoke('customService:remove', catalogId),
 
   listExtensions: (): Promise<InstalledExtension[]> => ipcRenderer.invoke('extensions:list'),
   scanExtensions: (): Promise<DetectedExtension[]> => ipcRenderer.invoke('extensions:scan'),
@@ -70,7 +87,21 @@ const api = {
   addUnpackedExtension: (): Promise<InstalledExtension | null> => ipcRenderer.invoke('extensions:add-unpacked'),
   addXpiExtension: (): Promise<InstalledExtension | null> => ipcRenderer.invoke('extensions:add-xpi'),
   removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
-  toggleExtension: (id: string, enabled: boolean) => ipcRenderer.invoke('extensions:toggle', id, enabled)
+  toggleExtension: (id: string, enabled: boolean) => ipcRenderer.invoke('extensions:toggle', id, enabled),
+
+  detectInstalledBrowsers: (): Promise<DetectedBrowser[]> => ipcRenderer.invoke('browser:detect-installed'),
+  pickCustomBrowser: (): Promise<string | null> => ipcRenderer.invoke('browser:pick-custom'),
+  getUpdateStatus: (): Promise<UpdateStatus> => ipcRenderer.invoke('update:get-status'),
+  checkForUpdates: (): Promise<void> => ipcRenderer.invoke('update:check'),
+  downloadUpdate: (): Promise<void> => ipcRenderer.invoke('update:download'),
+  installUpdate: (): Promise<void> => ipcRenderer.invoke('update:install'),
+  onUpdateStatus: (cb: (status: UpdateStatus) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, status: UpdateStatus): void => cb(status)
+    ipcRenderer.on('update:status', listener)
+    return () => ipcRenderer.removeListener('update:status', listener)
+  },
+  getAppVersion: (): Promise<string> => ipcRenderer.invoke('app:get-version'),
+  loginWithExternalBrowser: (profileId: string, url: string) => ipcRenderer.send('service:login-external-browser', profileId, url)
 }
 
 contextBridge.exposeInMainWorld('socialite', api)

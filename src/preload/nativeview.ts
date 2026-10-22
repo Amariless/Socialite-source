@@ -44,3 +44,28 @@ function watchTitle(): void {
 
 window.addEventListener('DOMContentLoaded', watchTitle)
 if (document.readyState !== 'loading') watchTitle()
+
+// Mismo interceptor de enlaces externos que preload/webview.ts (ver ese archivo para el
+// porqué), adaptado a que aquí no hay `sendToHost` — se avisa al proceso principal por
+// IPC normal, que es quien reenvía al renderer para abrir la pestaña.
+document.addEventListener(
+  'click',
+  (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    const target = e.target as Element | null
+    const link = target?.closest?.('a[href]') as HTMLAnchorElement | null
+    if (!link) return
+    let url: URL
+    try {
+      url = new URL(link.href, document.baseURI)
+    } catch {
+      return
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return
+    if (url.origin === location.origin) return
+    e.preventDefault()
+    e.stopPropagation()
+    ipcRenderer.send('nativeview:open-link', url.href)
+  },
+  true
+)

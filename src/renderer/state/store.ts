@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { nanoid } from 'nanoid'
 import type { AppState, CatalogService } from '../../shared/types'
 import { DEFAULT_SETTINGS } from '../../shared/types'
+import { registerCustomCatalog } from '../../shared/catalog'
 
 export interface BrowserTab {
   id: string
@@ -11,71 +12,107 @@ export interface BrowserTab {
   loading: boolean
 }
 
+export interface ConfirmRequest {
+  title: string
+  message: string
+  confirmLabel?: string
+  danger?: boolean
+  resolve: (ok: boolean) => void
+}
+
 interface UiState {
   state: AppState
   catalog: CatalogService[]
   loaded: boolean
   activeInstanceId: string | null
+  // Redes que se han abierto al menos una vez en esta sesión — se quedan montadas
+  // (cargadas) al cambiar entre ellas, aunque no estén a la vista, así no hay que
+  // volver a cargarlas cada vez. `recentInstances` es el orden de uso: la más reciente
+  // primero — es lo que decide a cuál saltar al cerrar la que se está viendo.
+  everOpened: Set<string>
+  recentInstances: string[]
   unread: Record<string, number>
   addServiceOpen: boolean
   settingsOpen: boolean
   commandPaletteOpen: boolean
-  inboxOpen: boolean
   // Mientras se arrastra el borde del panel de redes: las vistas nativas (Gmail,
   // Outlook) se ocultan, igual que con los modales, porque al ser una capa nativa
   // aparte se pintarían por delante del overlay que captura el arrastre.
   sidebarResizing: boolean
   contextMenuOpen: boolean
+  // Diálogo de confirmación propio de la app (reemplaza al confirm() del sistema).
+  confirmRequest: ConfirmRequest | null
 
   // Pestañas de navegador "normales" (no son redes fijas del perfil, viven en un
   // panel arriba, aparte de la lista de servicios). No se persisten entre reinicios.
   mainView: 'service' | 'browser'
   browserTabs: BrowserTab[]
   activeBrowserTabId: string | null
+  lastClosedTab: BrowserTab | null
+  // Se incrementa cada vez que algo pide poner el foco en la barra de dirección (p.ej.
+  // el atajo Ctrl+L) — BrowserTabBar observa este número y enfoca su input al cambiar.
+  focusAddressToken: number
 
   init: () => Promise<void>
   setActiveInstance: (instanceId: string | null) => void
+  // Mata el proceso de esa red (deja de estar "abierta"/montada) y, si era la que se
+  // estaba viendo, salta a la última red usada antes que ella — o a la pantalla por
+  // defecto si no queda ninguna otra abierta.
+  closeService: (instanceId: string) => void
   setUnread: (instanceId: string, count: number) => void
   openAddService: (open: boolean) => void
   openSettings: (open: boolean) => void
   openCommandPalette: (open: boolean) => void
-  openInbox: (open: boolean) => void
   setSidebarResizing: (resizing: boolean) => void
   setContextMenuOpen: (open: boolean) => void
+  // Muestra el diálogo y resuelve true si el usuario confirma, false si cancela.
+  confirmAction: (opts: Omit<ConfirmRequest, 'resolve'>) => Promise<boolean>
+  resolveConfirm: (ok: boolean) => void
 
   openNewBrowserTab: (url?: string) => string
   closeBrowserTab: (id: string) => void
+  reopenClosedTab: () => void
   setActiveBrowserTab: (id: string) => void
   updateBrowserTab: (id: string, patch: Partial<BrowserTab>) => void
-  showBrowserPanel: () => void
+  focusAddressBar: () => void
 }
 
-const NEW_TAB_URL = 'https://www.google.com'
+// Pestaña "de verdad" en blanco, no una navegación forzada a Google — el usuario decide
+// a dónde ir escribiendo en la barra de dirección, como una pestaña nueva de cualquier
+// navegador normal.
+const NEW_TAB_URL = 'about:blank'
 
 export const useStore = create<UiState>((set, get) => ({
-  state: { profiles: [], settings: DEFAULT_SETTINGS, extensions: [], version: 1 },
+  state: { profiles: [], settings: DEFAULT_SETTINGS, extensions: [], customServices: [], version: 1 },
   catalog: [],
   loaded: false,
   activeInstanceId: null,
+  everOpened: new Set(),
+  recentInstances: [],
   unread: {},
   addServiceOpen: false,
   settingsOpen: false,
   commandPaletteOpen: false,
-  inboxOpen: false,
   sidebarResizing: false,
   contextMenuOpen: false,
+  confirmRequest: null,
 
   mainView: 'service',
   browserTabs: [],
   activeBrowserTabId: null,
+  lastClosedTab: null,
+  focusAddressToken: 0,
 
   init: async () => {
     const [state, catalog] = await Promise.all([window.socialite.getState(), window.socialite.getCatalog()])
-    const active = state.profiles.find((p) => p.id === state.settings.activeProfileId) ?? state.profiles[0]
-    const firstService = active?.services.slice().sort((a, b) => a.order - b.order)[0]
-    set({ state, catalog, loaded: true, activeInstanceId: firstService?.instanceId ?? null })
+    registerCustomCatalog(state.customServices)
+    // Al abrir la app arranca sin ninguna red seleccionada (pantalla de "elige una red"),
+    // no con la primera abierta automáticamente — igual que al matar la última red con
+    // Ctrl+W.
+    set({ state, catalog, loaded: true, activeInstanceId: null })
 
     window.socialite.onStateChanged((next) => {
+      registerCustomCatalog(next.customServices)
       set((prev) => {
         const stillExists = next.profiles
           .find((p) => p.id === next.settings.activeProfileId)
@@ -85,15 +122,49 @@ export const useStore = create<UiState>((set, get) => ({
     })
   },
 
-  setActiveInstance: (instanceId) => set({ activeInstanceId: instanceId, mainView: 'service' }),
+  setActiveInstance: (instanceId) =>
+    set((prev) => {
+      if (!instanceId) return { activeInstanceId: null, mainView: 'service' }
+      const everOpened = prev.everOpened.has(instanceId) ? prev.everOpened : new Set(prev.everOpened).add(instanceId)
+      const recentInstances = [instanceId, ...prev.recentInstances.filter((id) => id !== instanceId)]
+      return { activeInstanceId: instanceId, mainView: 'service', everOpened, recentInstances }
+    }),
+
+  closeService: (instanceId) =>
+    set((prev) => {
+      if (!prev.everOpened.has(instanceId)) return prev
+      const everOpened = new Set(prev.everOpened)
+      everOpened.delete(instanceId)
+      const recentInstances = prev.recentInstances.filter((id) => id !== instanceId)
+      // Al matar la red se va su insignia de no leídos: ya no hay nada cargado que la
+      // mantenga al día, y un número viejo se quedaría pegado en el icono para siempre.
+      const { [instanceId]: _gone, ...unread } = prev.unread
+      window.socialite.reportUnread(instanceId, 0)
+      if (prev.activeInstanceId !== instanceId) {
+        // No es la que se está viendo — se descarga de memoria sin cambiar la vista.
+        return { everOpened, recentInstances, unread }
+      }
+      const nextId = recentInstances[0] ?? null
+      return { everOpened, recentInstances, unread, activeInstanceId: nextId, mainView: 'service' }
+    }),
   setUnread: (instanceId, count) =>
     set((prev) => ({ unread: { ...prev.unread, [instanceId]: count } })),
   openAddService: (open) => set({ addServiceOpen: open }),
   openSettings: (open) => set({ settingsOpen: open }),
   openCommandPalette: (open) => set({ commandPaletteOpen: open }),
-  openInbox: (open) => set({ inboxOpen: open }),
   setSidebarResizing: (resizing) => set({ sidebarResizing: resizing }),
   setContextMenuOpen: (open) => set({ contextMenuOpen: open }),
+  confirmAction: (opts) =>
+    new Promise<boolean>((resolve) => {
+      // Si ya había un diálogo abierto, se cancela antes de mostrar el nuevo.
+      get().confirmRequest?.resolve(false)
+      set({ confirmRequest: { ...opts, resolve } })
+    }),
+  resolveConfirm: (ok) => {
+    const req = get().confirmRequest
+    set({ confirmRequest: null })
+    req?.resolve(ok)
+  },
 
   openNewBrowserTab: (url) => {
     const id = nanoid(10)
@@ -104,13 +175,31 @@ export const useStore = create<UiState>((set, get) => ({
 
   closeBrowserTab: (id) => {
     set((prev) => {
+      const closedIndex = prev.browserTabs.findIndex((t) => t.id === id)
+      const closedTab = prev.browserTabs[closedIndex] ?? null
       const remaining = prev.browserTabs.filter((t) => t.id !== id)
       const wasActive = prev.activeBrowserTabId === id
-      const nextActive = wasActive ? (remaining[remaining.length - 1]?.id ?? null) : prev.activeBrowserTabId
+      // Como en un navegador normal: al cerrar la pestaña activa, salta a la que
+      // queda en su misma posición (la de su derecha, o la de su izquierda si era
+      // la última) — no siempre a la última de la lista.
+      const nextActive = wasActive ? (remaining[Math.min(closedIndex, remaining.length - 1)]?.id ?? null) : prev.activeBrowserTabId
       return {
         browserTabs: remaining,
         activeBrowserTabId: nextActive,
-        mainView: remaining.length === 0 ? 'service' : prev.mainView
+        mainView: remaining.length === 0 ? 'service' : prev.mainView,
+        lastClosedTab: closedTab
+      }
+    })
+  },
+
+  reopenClosedTab: () => {
+    set((prev) => {
+      if (!prev.lastClosedTab) return prev
+      return {
+        browserTabs: [...prev.browserTabs, prev.lastClosedTab],
+        activeBrowserTabId: prev.lastClosedTab.id,
+        mainView: 'browser',
+        lastClosedTab: null
       }
     })
   },
@@ -120,14 +209,7 @@ export const useStore = create<UiState>((set, get) => ({
   updateBrowserTab: (id, patch) =>
     set((prev) => ({ browserTabs: prev.browserTabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
 
-  showBrowserPanel: () => {
-    const { browserTabs, activeBrowserTabId, openNewBrowserTab } = get()
-    if (browserTabs.length === 0) {
-      openNewBrowserTab()
-    } else {
-      set({ mainView: 'browser', activeBrowserTabId: activeBrowserTabId ?? browserTabs[0].id })
-    }
-  }
+  focusAddressBar: () => set((prev) => ({ focusAddressToken: prev.focusAddressToken + 1 }))
 }))
 
 export function activeProfile(state: AppState) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { RotateCw, AlertTriangle } from 'lucide-react'
 import type { CatalogService, ServiceInstance } from '../../shared/types'
+import { useStore } from '../state/store'
 
 interface Props {
   profileId: string
@@ -17,8 +18,6 @@ export default function ServiceWebview({ profileId, instance, entry, preloadUrl,
   const [partition, setPartition] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const watchdogRef = useRef<number | null>(null)
-  const autoRetriedRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -34,41 +33,29 @@ export default function ServiceWebview({ profileId, instance, entry, preloadUrl,
     const el = webviewRef.current
     if (!el) return
 
-    function clearWatchdog(): void {
-      if (watchdogRef.current !== null) {
-        window.clearTimeout(watchdogRef.current)
-        watchdogRef.current = null
-      }
-    }
-
     function onDidStopLoading(): void {
       setLoading(false)
-      clearWatchdog()
     }
     function onDidFailLoad(e: Electron.DidFailLoadEvent): void {
       if (e.errorCode === -3) return // ERR_ABORTED, normal en navegaciones canceladas
       setFailed(e.errorDescription || 'No se pudo cargar')
       setLoading(false)
-      clearWatchdog()
     }
     function onDidStartLoading(): void {
       setLoading(true)
       setFailed(null)
-      clearWatchdog()
-      // Algunas apps (Discord, sobre todo la primerísima vez que se abren) se quedan
-      // colgadas en el spinner de carga inicial mientras registran su service worker.
-      // Si no termina en 14s, recargamos una vez automáticamente en vez de dejar al
-      // usuario con una pantalla en blanco indefinida.
-      watchdogRef.current = window.setTimeout(() => {
-        if (!autoRetriedRef.current) {
-          autoRetriedRef.current = true
-          el?.reload()
-        }
-      }, 14_000)
+      // Nota: antes había aquí un "watchdog" que recargaba sola la página si tardaba
+      // más de 14s en cargar. Lo quitamos: interrumpir a mitad de una sesión que está
+      // restaurando su estado (WhatsApp, sobre todo, si tiene mucho historial) podía
+      // hacer que la app la tratara como una desconexión anómala y pidiera re-vincular
+      // con el código QR — el remedio era peor que el problema que intentaba arreglar.
     }
     function onIpcMessage(e: Electron.IpcMessageEvent): void {
       if (e.channel === 'socialite:unread') {
         onUnread((e.args?.[0] as number) ?? 0)
+      }
+      if (e.channel === 'socialite:open-link') {
+        useStore.getState().openNewBrowserTab(e.args?.[0] as string)
       }
     }
 
@@ -81,7 +68,6 @@ export default function ServiceWebview({ profileId, instance, entry, preloadUrl,
 
     const unsubscribeCleared = window.socialite.onServiceDataCleared((clearedId, homeUrl) => {
       if (clearedId !== instance.instanceId) return
-      autoRetriedRef.current = false
       setFailed(null)
       el.loadURL(homeUrl)
     })
@@ -91,7 +77,6 @@ export default function ServiceWebview({ profileId, instance, entry, preloadUrl,
       el.removeEventListener('did-fail-load', onDidFailLoad as any)
       el.removeEventListener('did-start-loading', onDidStartLoading)
       el.removeEventListener('ipc-message', onIpcMessage as any)
-      clearWatchdog()
       unsubscribeCleared()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

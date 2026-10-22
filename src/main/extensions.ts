@@ -360,7 +360,11 @@ export function removeExtension(id: string): void {
     'extensions',
     store.get('extensions').filter((e) => e.id !== id)
   )
-  runtimeIds.forEach((map) => map.delete(id))
+  // No tocamos `runtimeIds` aquí: quien la descarga de verdad de cada sesión de
+  // Chromium (ses.removeExtension) es syncExtensionsForSession, que se llama justo
+  // después de esto (ver resyncAllExtensions en main/index.ts). Si borráramos la
+  // entrada de runtimeIds antes, esa función ya no vería el id "de más" y nunca
+  // llamaría a removeExtension — la extensión se quedaba cargada hasta reiniciar la app.
 }
 
 export function toggleExtension(id: string, enabled: boolean): void {
@@ -404,8 +408,4 @@ export async function syncExtensionsForSession(partition: string, ses: Session):
 
 export function forgetSession(partition: string): void {
   runtimeIds.delete(partition)
-}
-
-export function trackedPartitions(): string[] {
-  return [...runtimeIds.keys()]
 }

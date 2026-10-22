@@ -1,30 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, Settings, Inbox, Globe } from 'lucide-react'
+import { Plus, Settings } from 'lucide-react'
 import { useStore } from '../state/store'
 import type { Profile } from '../../shared/types'
 import ProfileModal from './ProfileModal'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import { ProfileIcon } from '../profileIcons'
-import InboxModal from './InboxModal'
 
 export default function ProfileRail(): JSX.Element {
   const state = useStore((s) => s.state)
   const unread = useStore((s) => s.unread)
   const setActiveInstance = useStore((s) => s.setActiveInstance)
   const openSettings = useStore((s) => s.openSettings)
-  const inboxOpen = useStore((s) => s.inboxOpen)
-  const openInbox = useStore((s) => s.openInbox)
-  const showBrowserPanel = useStore((s) => s.showBrowserPanel)
-  const mainView = useStore((s) => s.mainView)
   const setContextMenuOpen = useStore((s) => s.setContextMenuOpen)
+  const confirmAction = useStore((s) => s.confirmAction)
   const [editing, setEditing] = useState<Profile | 'new' | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; profile: Profile } | null>(null)
 
   useEffect(() => {
     setContextMenuOpen(menu !== null)
   }, [menu, setContextMenuOpen])
-
-  const totalUnread = useMemo(() => Object.values(unread).reduce((sum, n) => sum + n, 0), [unread])
 
   const unreadByProfile = useMemo(() => {
     const map = new Map<string, number>()
@@ -48,10 +42,14 @@ export default function ProfileRail(): JSX.Element {
         label: 'Eliminar perfil',
         danger: true,
         disabled: state.profiles.length <= 1,
-        onClick: () => {
-          if (confirm(`¿Eliminar el perfil "${p.name}" y todas sus redes conectadas? Esta acción no se puede deshacer.`)) {
-            window.socialite.deleteProfile(p.id)
-          }
+        onClick: async () => {
+          const ok = await confirmAction({
+            title: `¿Eliminar el perfil "${p.name}"?`,
+            message: 'Se borrarán el perfil y todas sus redes conectadas, con sus sesiones iniciadas. Esta acción no se puede deshacer.',
+            confirmLabel: 'Eliminar perfil',
+            danger: true
+          })
+          if (ok) window.socialite.deleteProfile(p.id)
         }
       }
     ]
@@ -71,6 +69,8 @@ export default function ProfileRail(): JSX.Element {
               borderColor: active ? p.color : 'transparent'
             }}
             title={p.name}
+            aria-label={`Perfil ${p.name}${count > 0 ? `, ${count} sin leer` : ''}`}
+            aria-pressed={active}
             onClick={() => selectProfile(p)}
             onDoubleClick={() => setEditing(p)}
             onContextMenu={(e) => {
@@ -84,28 +84,18 @@ export default function ProfileRail(): JSX.Element {
         )
       })}
 
-      <button className="rail-btn" title="Nuevo perfil" onClick={() => setEditing('new')}>
+      <button className="rail-btn" title="Nuevo perfil" aria-label="Nuevo perfil" onClick={() => setEditing('new')}>
         <Plus size={18} />
       </button>
 
       <div className="rail-spacer" />
 
-      <button className={`rail-btn${mainView === 'browser' ? ' active' : ''}`} title="Pestañas de navegador" onClick={showBrowserPanel}>
-        <Globe size={18} />
-      </button>
-
-      <button className="rail-btn" title="Bandeja unificada" style={{ position: 'relative' }} onClick={() => openInbox(true)}>
-        <Inbox size={18} />
-        {totalUnread > 0 && <span className="rail-unread-dot" />}
-      </button>
-
-      <button className="rail-btn" title="Ajustes" onClick={() => openSettings(true)}>
+      <button className="rail-btn" title="Ajustes" aria-label="Ajustes" onClick={() => openSettings(true)}>
         <Settings size={18} />
       </button>
 
       {editing && <ProfileModal profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.profile)} onClose={() => setMenu(null)} />}
-      {inboxOpen && <InboxModal onClose={() => openInbox(false)} />}
     </div>
   )
 }
