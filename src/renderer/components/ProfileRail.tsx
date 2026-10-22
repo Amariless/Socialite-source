@@ -31,8 +31,9 @@ export default function ProfileRail(): JSX.Element {
 
   async function selectProfile(p: Profile): Promise<void> {
     await window.socialite.setActiveProfile(p.id)
-    const first = [...p.services].sort((a, b) => a.order - b.order)[0]
-    setActiveInstance(first?.instanceId ?? null)
+    // Al entrar a un perfil no se abre ninguna red sola: se queda la pantalla de "elige
+    // una red", igual que al arrancar la app.
+    setActiveInstance(null)
   }
 
   function menuItems(p: Profile): ContextMenuItem[] {

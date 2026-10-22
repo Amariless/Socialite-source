@@ -6,6 +6,9 @@ import { registerCustomCatalog } from '../../shared/catalog'
 
 export interface BrowserTab {
   id: string
+  // Perfil en el que se abrió: su sesión (cookies) es la de ese perfil aunque después
+  // cambies de perfil.
+  profileId: string
   url: string
   title: string
   favicon?: string
@@ -144,7 +147,10 @@ export const useStore = create<UiState>((set, get) => ({
         // No es la que se está viendo — se descarga de memoria sin cambiar la vista.
         return { everOpened, recentInstances, unread }
       }
-      const nextId = recentInstances[0] ?? null
+      // Solo se salta a una red del perfil que se está viendo (las de otros perfiles
+      // siguen cargadas, pero no tiene sentido mandarte a ellas).
+      const mine = new Set(activeProfile(prev.state)?.services.map((x) => x.instanceId) ?? [])
+      const nextId = recentInstances.find((id) => mine.has(id)) ?? null
       return { everOpened, recentInstances, unread, activeInstanceId: nextId, mainView: 'service' }
     }),
   setUnread: (instanceId, count) =>
@@ -168,7 +174,7 @@ export const useStore = create<UiState>((set, get) => ({
 
   openNewBrowserTab: (url) => {
     const id = nanoid(10)
-    const tab: BrowserTab = { id, url: url || NEW_TAB_URL, title: 'Nueva pestaña', loading: true }
+    const tab: BrowserTab = { id, profileId: activeProfile(get().state)?.id ?? '', url: url || NEW_TAB_URL, title: 'Nueva pestaña', loading: true }
     set((prev) => ({ browserTabs: [...prev.browserTabs, tab], activeBrowserTabId: id, mainView: 'browser' }))
     return id
   },

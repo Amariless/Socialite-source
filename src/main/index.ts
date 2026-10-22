@@ -10,7 +10,7 @@ import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
 import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
 import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService } from '../shared/types'
-import { BROWSER_TAB_INSTANCE_ID } from '../shared/types'
+import { BROWSER_TAB_INSTANCE_ID, DEFAULT_SETTINGS } from '../shared/types'
 import { nanoid } from 'nanoid'
 import * as badge from './badge'
 import * as extensions from './extensions'
@@ -89,6 +89,32 @@ function purgeInstance(profileId: string, instanceId: string): void {
   if (mainWindow && nativeViews.hasNativeView(instanceId)) nativeViews.destroyNativeView(mainWindow, instanceId)
   const ses = session.fromPartition(partition)
   void Promise.all([ses.clearStorageData(), ses.clearCache()]).catch(() => undefined)
+}
+
+// Último ejecutable elegido a mano con el selector de archivos (ver browser:pick-custom).
+let pickedBrowserPath: string | null = null
+
+// Solo se aceptan ajustes conocidos y del tipo correcto. `externalBrowserPath` acaba en
+// un spawn(), así que además tiene que ser un navegador detectado o uno elegido por el
+// usuario con el selector: la interfaz no puede escribir una ruta cualquiera.
+function sanitizeSettingsPatch(raw: unknown): Partial<AppState['settings']> {
+  const out: Record<string, unknown> = {}
+  if (!raw || typeof raw !== 'object') return out
+  const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(key in defaults)) continue
+    if (key === 'activeProfileId') {
+      if (value === null || (typeof value === 'string' && store.get('profiles').some((p) => p.id === value))) out[key] = value
+      continue
+    }
+    if (key === 'externalBrowserPath') {
+      const allowed = new Set([...detectInstalledBrowsers().map((b) => b.path), ...(pickedBrowserPath ? [pickedBrowserPath] : [])])
+      if (value === '' || (typeof value === 'string' && allowed.has(value))) out[key] = value
+      continue
+    }
+    if (typeof value === typeof defaults[key] && (typeof value !== 'object' || value === null || !Array.isArray(value))) out[key] = value
+  }
+  return out as Partial<AppState['settings']>
 }
 
 // Descarga el favicon de un sitio y lo devuelve como data URL, para guardarlo junto al
@@ -209,21 +235,36 @@ function configurePartition(partition: string, profileId: string, instanceId: st
     }
   })
 
-  ses.setPermissionRequestHandler((_webContents, permission, callback) => {
+  // Cámara/micro solo para la propia página de la red: si la red navega a otro sitio
+  // (un enlace, una redirección), ese sitio no hereda el permiso.
+  const originAllowed = (url: string | undefined): boolean => {
+    if (isAdHocBrowserTab) return false
+    const entry = getCatalogEntry(metaCatalogId(profileId, instanceId) ?? '')
+    if (!entry || !url) return false
+    try {
+      const host = new URL(url).hostname
+      const base = entry.domain.split('.').slice(-2).join('.')
+      return host === base || host.endsWith(`.${base}`)
+    } catch {
+      return false
+    }
+  }
+
+  ses.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     if (permission === 'notifications') {
       callback(isNotificationAllowedForInstance(instanceId))
       return
     }
     if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) {
-      callback(!isAdHocBrowserTab)
+      callback(originAllowed(details.requestingUrl))
       return
     }
     callback(ALWAYS_ALLOWED_PERMISSIONS.includes(permission))
   })
 
-  ses.setPermissionCheckHandler((_webContents, permission) => {
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     if (permission === 'notifications') return isNotificationAllowedForInstance(instanceId)
-    if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) return !isAdHocBrowserTab
+    if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) return originAllowed(requestingOrigin)
     return ALWAYS_ALLOWED_PERMISSIONS.includes(permission)
   })
 
@@ -437,6 +478,28 @@ function createWindow(): void {
   // mantener la sesión enlazada; si se limita el tiempo suficiente, el socket muere,
   // WhatsApp lo trata como una desconexión real y al volver hay que recargar todo — y,
   // si pasa demasiado tiempo así, cierra la sesión y pide escanear el QR de nuevo.
+  // Los <webview> solo pueden cargar nuestro preload y deben quedar aislados: aunque el
+  // código de la interfaz fallara, un webview nunca recibe Node ni abre ventanas libres.
+  mainWindow.webContents.on('will-attach-webview', (_e, webPreferences) => {
+    // Siempre y solo nuestro preload, sin importar lo que pida el atributo del <webview>.
+    webPreferences.preload = join(__dirname, '../preload/webview.js')
+    webPreferences.nodeIntegration = false
+    webPreferences.nodeIntegrationInSubFrames = false
+    webPreferences.contextIsolation = true
+    webPreferences.webSecurity = true
+    webPreferences.allowRunningInsecureContent = false
+  })
+
+  // La ventana de la interfaz nunca debe navegar a contenido remoto (heredaría el
+  // preload con acceso al API de Socialite).
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    const dev = process.env['ELECTRON_RENDERER_URL']
+    if (url.startsWith('file://') || (dev && url.startsWith(dev))) return
+    e.preventDefault()
+    const safe = safeHttpUrl(url)
+    if (safe) sendOpenTab(safe)
+  })
+
   mainWindow.webContents.on('did-attach-webview', (_e, webContents) => {
     webContents.setBackgroundThrottling(false)
     attachContextMenu(webContents, (url) => sendOpenTab(url))
@@ -524,7 +587,8 @@ function createWindow(): void {
 function registerIpc(): void {
   ipcMain.handle('app:get-state', () => store.store as AppState)
 
-  ipcMain.handle('app:update-settings', (_e, patch: Partial<AppState['settings']>) => {
+  ipcMain.handle('app:update-settings', (_e, rawPatch: Partial<AppState['settings']>) => {
+    const patch = sanitizeSettingsPatch(rawPatch)
     store.set('settings', { ...getSettings(), ...patch })
     if (patch.startAtLogin !== undefined) applyLoginItemSettings()
     return store.store as AppState
@@ -714,7 +778,19 @@ function registerIpc(): void {
     const parsed = JSON.parse(raw) as AppState
     if (!parsed.profiles || !parsed.settings) throw new Error('Archivo inválido')
     store.set('profiles', parsed.profiles)
-    store.set('settings', { ...getSettings(), ...parsed.settings })
+    // Una copia de seguridad es un archivo ajeno: solo se aceptan ajustes válidos y el
+    // navegador externo no se importa nunca (acaba ejecutándose).
+    const { externalBrowserPath: _skip, ...importedSettings } = sanitizeSettingsPatch(parsed.settings) as AppState['settings']
+    store.set('settings', { ...getSettings(), ...importedSettings })
+    if (Array.isArray(parsed.customServices)) {
+      const valid = parsed.customServices.filter(
+        (c) => c && typeof c.id === 'string' && c.id.startsWith('custom-') && typeof c.name === 'string' && safeHttpUrl(c.url)
+      )
+      if (valid.length) {
+        const known = new Set(store.get('customServices').map((c) => c.id))
+        store.set('customServices', [...store.get('customServices'), ...valid.filter((c) => !known.has(c.id))])
+      }
+    }
     ensureActiveProfile()
     return true
   })
@@ -826,6 +902,7 @@ function registerIpc(): void {
       properties: ['openFile']
     })
     if (canceled || filePaths.length === 0) return null
+    pickedBrowserPath = filePaths[0]
     return filePaths[0]
   })
 

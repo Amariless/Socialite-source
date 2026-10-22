@@ -11,6 +11,7 @@ import PageTools from './PageTools'
 
 export default function MainArea(): JSX.Element {
   const profile = useActiveProfile()
+  const allProfiles = useStore((s) => s.state.profiles)
   const activeInstanceId = useStore((s) => s.activeInstanceId)
   const everOpened = useStore((s) => s.everOpened)
   const setUnread = useStore((s) => s.setUnread)
@@ -179,49 +180,54 @@ export default function MainArea(): JSX.Element {
         {!isBrowserView && !activeInstanceId && (
           <EmptyState kind={profile.services.length === 0 ? 'no-service' : 'no-selection'} />
         )}
+        {/* Las redes abiertas de TODOS los perfiles siguen cargadas (solo se oculta lo que
+            no se ve), así WhatsApp y compañía no se desconectan ni se recargan al cambiar de
+            perfil y las notificaciones siguen llegando. */}
         {preloadUrl &&
-          profile.services
-            .filter((s) => everOpened.has(s.instanceId))
-            .map((instance) => {
-              const entry = getCatalogEntry(instance.catalogId)
-              if (!entry) return null
-              const isVisible = !isBrowserView && instance.instanceId === activeInstanceId
-              const onUnread = (count: number): void => {
-                setUnread(instance.instanceId, count)
-                window.socialite.reportUnread(instance.instanceId, count)
-              }
-              if (entry.embedMode === 'native') {
+          allProfiles.flatMap((p) =>
+            p.services
+              .filter((s) => everOpened.has(s.instanceId))
+              .map((instance) => {
+                const entry = getCatalogEntry(instance.catalogId)
+                if (!entry) return null
+                const isVisible = !isBrowserView && p.id === profile.id && instance.instanceId === activeInstanceId
+                const onUnread = (count: number): void => {
+                  setUnread(instance.instanceId, count)
+                  window.socialite.reportUnread(instance.instanceId, count)
+                }
+                if (entry.embedMode === 'native') {
+                  return (
+                    <NativeViewSlot
+                      key={instance.instanceId}
+                      profileId={p.id}
+                      instance={instance}
+                      entry={entry}
+                      visible={isVisible}
+                      onUnread={onUnread}
+                      registerReload={(id, fn) => reloadFns.current.set(id, fn)}
+                    />
+                  )
+                }
                 return (
-                  <NativeViewSlot
+                  <ServiceWebview
                     key={instance.instanceId}
-                    profileId={profile.id}
+                    profileId={p.id}
                     instance={instance}
                     entry={entry}
+                    preloadUrl={preloadUrl}
                     visible={isVisible}
                     onUnread={onUnread}
                     registerReload={(id, fn) => reloadFns.current.set(id, fn)}
                   />
                 )
-              }
-              return (
-                <ServiceWebview
-                  key={instance.instanceId}
-                  profileId={profile.id}
-                  instance={instance}
-                  entry={entry}
-                  preloadUrl={preloadUrl}
-                  visible={isVisible}
-                  onUnread={onUnread}
-                  registerReload={(id, fn) => reloadFns.current.set(id, fn)}
-                />
-              )
-            })}
+              })
+          )}
 
         {preloadUrl &&
           browserTabs.map((tab) => (
             <BrowserWebview
               key={tab.id}
-              profileId={profile.id}
+              profileId={tab.profileId || profile.id}
               tab={tab}
               preloadUrl={preloadUrl}
               visible={isBrowserView && tab.id === activeBrowserTabId}
