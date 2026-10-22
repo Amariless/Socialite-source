@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { nanoid } from 'nanoid'
 import type { AppState, CatalogService } from '../../shared/types'
 import { DEFAULT_SETTINGS } from '../../shared/types'
-import { registerCustomCatalog } from '../../shared/catalog'
+import { getCatalogEntry, registerCustomCatalog } from '../../shared/catalog'
 
 export interface BrowserTab {
   id: string
@@ -87,6 +87,11 @@ interface UiState {
 // navegador normal.
 const NEW_TAB_URL = 'about:blank'
 
+// Redes que el usuario cerró a propósito (Ctrl+W, rueda del ratón…): no se vuelven a
+// cargar solas en segundo plano hasta que las abra otra vez.
+const userClosed = new Set<string>()
+const queuedLoads = new Set<string>()
+
 function sameJson(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b)
 }
@@ -148,6 +153,7 @@ export const useStore = create<UiState>((set, get) => ({
     }
     loadIcons()
     window.socialite.onServiceIconsChanged(loadIcons)
+    queueBackgroundLoads()
 
     window.socialite.onStateChanged((incoming) => {
       registerCustomCatalog(incoming.customServices)
@@ -159,12 +165,14 @@ export const useStore = create<UiState>((set, get) => ({
         const stillExists = next.profiles.some((p) => p.services.some((s) => s.instanceId === prev.activeInstanceId))
         return { state: next, activeInstanceId: stillExists ? prev.activeInstanceId : null }
       })
+      queueBackgroundLoads()
     })
   },
 
   setActiveInstance: (instanceId) =>
     set((prev) => {
       if (!instanceId) return { activeInstanceId: null, mainView: 'service' }
+      userClosed.delete(instanceId)
       const everOpened = prev.everOpened.has(instanceId) ? prev.everOpened : new Set(prev.everOpened).add(instanceId)
       const recentInstances = [instanceId, ...prev.recentInstances.filter((id) => id !== instanceId)]
       return { activeInstanceId: instanceId, mainView: 'service', everOpened, recentInstances }
@@ -173,6 +181,7 @@ export const useStore = create<UiState>((set, get) => ({
   closeService: (instanceId) =>
     set((prev) => {
       if (!prev.everOpened.has(instanceId)) return prev
+      userClosed.add(instanceId)
       const everOpened = new Set(prev.everOpened)
       everOpened.delete(instanceId)
       const recentInstances = prev.recentInstances.filter((id) => id !== instanceId)
@@ -254,6 +263,30 @@ export const useStore = create<UiState>((set, get) => ({
 
   focusAddressBar: () => set((prev) => ({ focusAddressToken: prev.focusAddressToken + 1 }))
 }))
+
+// Una red solo recibe notificaciones mientras está cargada. Por eso las que tienen los
+// avisos activados se cargan en segundo plano (ocultas) al arrancar, sin abrirlas ni
+// seleccionarlas, de una en una para no saturar el arranque.
+function queueBackgroundLoads(): void {
+  const { state, everOpened } = useStore.getState()
+  if (!state.settings.loadNotifyingInBackground) return
+  const pending = state.profiles
+    .flatMap((p) => p.services)
+    .filter((svc) => {
+      if (!svc.notificationsEnabled) return false
+      if (everOpened.has(svc.instanceId) || userClosed.has(svc.instanceId) || queuedLoads.has(svc.instanceId)) return false
+      return getCatalogEntry(svc.catalogId)?.notifSupport !== 'none'
+    })
+  pending.forEach((svc, i) => {
+    queuedLoads.add(svc.instanceId)
+    setTimeout(() => {
+      queuedLoads.delete(svc.instanceId)
+      useStore.setState((prev) =>
+        prev.everOpened.has(svc.instanceId) || userClosed.has(svc.instanceId) ? prev : { everOpened: new Set(prev.everOpened).add(svc.instanceId) }
+      )
+    }, 500 + i * 1500)
+  })
+}
 
 export function activeProfile(state: AppState) {
   return state.profiles.find((p) => p.id === state.settings.activeProfileId) ?? state.profiles[0] ?? null

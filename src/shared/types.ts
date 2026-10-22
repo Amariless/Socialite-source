@@ -57,6 +57,9 @@ export interface AppSettings {
   // primer plano. Apagado por defecto: algunas webs piden el foco solas y la ventana
   // saltaba encima de otras apps/juegos.
   focusOnNotificationClick: boolean
+  // Cargar en segundo plano (sin abrirlas) las redes con notificaciones activadas, para
+  // que sus avisos lleguen aunque no las hayas abierto esta sesión.
+  loadNotifyingInBackground: boolean
   soundEnabled: boolean
   blockTrackers: boolean
   spellcheck: boolean
@@ -129,6 +132,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   closeToTray: true,
   globalNotifications: true,
   focusOnNotificationClick: false,
+  loadNotifyingInBackground: true,
   soundEnabled: true,
   blockTrackers: true,
   spellcheck: true,

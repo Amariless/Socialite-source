@@ -59,6 +59,7 @@ function migrate(): void {
   if (settings.hibernateAfterMinutes === undefined) {
     store.set('settings.hibernateAfterMinutes', DEFAULT_SETTINGS.hibernateAfterMinutes)
   }
+  if (settings.loadNotifyingInBackground === undefined) store.set('settings.loadNotifyingInBackground', true)
   if (settings.browserDarkMode === undefined) store.set('settings.browserDarkMode', 'off')
   if (settings.focusOnNotificationClick === undefined) {
     store.set('settings.focusOnNotificationClick', DEFAULT_SETTINGS.focusOnNotificationClick)

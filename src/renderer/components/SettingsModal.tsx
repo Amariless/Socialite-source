@@ -277,6 +277,13 @@ function NotificationsTab(): JSX.Element {
         <Switch on={settings.focusOnNotificationClick} onChange={(v) => update({ focusOnNotificationClick: v })} />
       </Row>
 
+      <Row
+        label="Cargar en segundo plano al abrir"
+        desc="Las redes con notificaciones activadas se cargan solas (ocultas) al abrir Socialite, para que sus avisos lleguen sin tener que abrirlas. Consume más memoria."
+      >
+        <Switch on={settings.loadNotifyingInBackground} onChange={(v) => update({ loadNotifyingInBackground: v })} />
+      </Row>
+
       <Row label="No molestar" desc="Silencia todas las notificaciones durante un horario fijo.">
         <Switch on={settings.dnd.enabled} onChange={(v) => updateDnd({ enabled: v })} />
       </Row>
