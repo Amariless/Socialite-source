@@ -77,6 +77,12 @@ const api = {
   exportConfig: (): Promise<string | null> => ipcRenderer.invoke('app:export-config'),
   importConfig: (): Promise<boolean> => ipcRenderer.invoke('app:import-config'),
 
+  getServiceIcons: (): Promise<Record<string, string>> => ipcRenderer.invoke('icons:get-all'),
+  onServiceIconsChanged: (cb: () => void): (() => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('icons:changed', listener)
+    return () => ipcRenderer.removeListener('icons:changed', listener)
+  },
   getCatalog: () => ipcRenderer.invoke('catalog:get'),
   addCustomService: (data: { name: string; url: string }): Promise<CatalogService> => ipcRenderer.invoke('customService:add', data),
   removeCustomService: (catalogId: string): Promise<void> => ipcRenderer.invoke('customService:remove', catalogId),

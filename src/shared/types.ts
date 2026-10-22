@@ -13,9 +13,6 @@ export interface CatalogService {
   // <webview>) en vez del mecanismo normal. Se usa solo para servicios como Gmail u
   // Outlook, cuyo inicio de sesión bloquea a propósito cualquier <webview>.
   embedMode?: 'webview' | 'native'
-  // Icono del sitio ya descargado (data URL) — solo en sitios personalizados. Se guarda
-  // para que no desaparezca cuando no hay internet.
-  iconDataUrl?: string
 }
 
 export type DarkMode = 'off' | 'auto' | 'force'

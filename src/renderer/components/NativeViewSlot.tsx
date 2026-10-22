@@ -51,6 +51,10 @@ function NativeViewSlot({ profileId, instance, entry, visible, onUnread, registe
 
     return () => {
       cancelled = true
+      // Se reinicia para que un remontaje (p.ej. el doble efecto de StrictMode en dev) vuelva
+      // a crear la vista que acabamos de destruir.
+      createdRef.current = false
+      setCreated(false)
       window.socialite.destroyNativeView(instance.instanceId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

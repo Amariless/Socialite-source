@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { CatalogService } from '../../shared/types'
+import { useStore } from '../state/store'
 import { BRAND_ICONS } from '../brandIcons.generated'
 
 function initials(name: string): string {
@@ -33,16 +34,17 @@ export default function ServiceIcon({
   radius?: number
 }): JSX.Element {
   const [faviconFailed, setFaviconFailed] = useState(false)
+  const savedIcon = useStore((s) => s.icons[service.id])
   const brandSvg = BRAND_ICONS[service.id]
   const tinted = useMemo(() => (brandSvg ? tint(brandSvg) : null), [brandSvg])
   const r = radius ?? 8
 
-  // 0) Icono ya descargado y guardado (sitios personalizados): funciona sin internet.
-  if (service.iconDataUrl) {
+  // 0) Icono ya descargado y guardado en disco: se ve igual sin internet.
+  if (savedIcon) {
     return (
       <img
         className="service-icon"
-        src={service.iconDataUrl}
+        src={savedIcon}
         alt={service.name}
         width={size}
         height={size}

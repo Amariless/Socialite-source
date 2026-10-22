@@ -27,6 +27,8 @@ interface UiState {
   state: AppState
   catalog: CatalogService[]
   loaded: boolean
+  // Iconos de las redes ya descargados en disco (id del catálogo → data URL).
+  icons: Record<string, string>
   activeInstanceId: string | null
   // Redes que se han abierto al menos una vez en esta sesión — se quedan montadas
   // (cargadas) al cambiar entre ellas, aunque no estén a la vista, así no hay que
@@ -115,6 +117,7 @@ export const useStore = create<UiState>((set, get) => ({
   state: { profiles: [], settings: DEFAULT_SETTINGS, extensions: [], customServices: [], version: 1 },
   catalog: [],
   loaded: false,
+  icons: {},
   activeInstanceId: null,
   everOpened: new Set(),
   recentInstances: [],
@@ -139,6 +142,12 @@ export const useStore = create<UiState>((set, get) => ({
     // no con la primera abierta automáticamente — igual que al matar la última red con
     // Ctrl+W.
     set({ state, catalog, loaded: true, activeInstanceId: null })
+
+    const loadIcons = (): void => {
+      window.socialite.getServiceIcons().then((icons) => set({ icons }))
+    }
+    loadIcons()
+    window.socialite.onServiceIconsChanged(loadIcons)
 
     window.socialite.onStateChanged((incoming) => {
       registerCustomCatalog(incoming.customServices)

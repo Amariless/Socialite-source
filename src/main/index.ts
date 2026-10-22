@@ -22,7 +22,7 @@ import { browserShortcutFromInput } from './shortcuts'
 import { sanitizedUserAgent } from './userAgent'
 import { getSettings } from './settings'
 import { isWithinDnd } from './dnd'
-import { cacheMissingCustomIcons, fetchIconDataUrl } from './customIcons'
+import { ensureServiceIcon, getAllServiceIcons, migrateInlineCustomIcons, onServiceIconsChanged, syncServiceIcons } from './serviceIcons'
 import { launchAppModeBrowser } from './externalBrowser'
 import { anotherInstanceIsAlive, writeOwnPidFile, removeOwnPidFile } from './singleInstance'
 import { sanitizeSettingsPatch, setPickedBrowserPath } from './settingsPatch'
@@ -47,7 +47,18 @@ initDarkMode((wc) => {
   const inst = store.get('profiles').find((p) => p.id === meta.profileId)?.services.find((x) => x.instanceId === meta.instanceId)
   return valid(inst?.darkMode)
 })
-store.onDidChange('profiles', () => reapplyAllDarkModes())
+store.onDidChange('profiles', () => {
+  reapplyAllDarkModes()
+  scheduleIconSync()
+})
+store.onDidChange('customServices', () => scheduleIconSync())
+let iconSyncTimer: NodeJS.Timeout | null = null
+// Al añadir/quitar redes o perfiles se descargan los iconos nuevos y se borran los de
+// redes que ya no están en ningún perfil.
+function scheduleIconSync(): void {
+  if (iconSyncTimer) clearTimeout(iconSyncTimer)
+  iconSyncTimer = setTimeout(() => void syncServiceIcons(), 300)
+}
 store.onDidChange('settings', () => reapplyAllDarkModes())
 nativeViews.setGuestFocusHandler((profileId, instanceId) => handleGuestFocus(profileId, instanceId))
 
@@ -692,6 +703,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('catalog:get', () => CATALOG)
+  ipcMain.handle('icons:get-all', () => getAllServiceIcons())
 
   // --- Sitios personalizados (redes/páginas que no están en el catálogo curado) ---
   ipcMain.handle('customService:add', async (_e, data: { name: string; url: string }) => {
@@ -719,8 +731,9 @@ function registerIpc(): void {
       category: 'Personalizado',
       color: palette[hash % palette.length],
       notifSupport: 'good',
-      iconDataUrl: await fetchIconDataUrl(domain, url)
     }
+    // El icono se descarga antes de devolver el sitio, para que ya aparezca con él.
+    await ensureServiceIcon(entry)
     const customServices = [...store.get('customServices'), entry]
     store.set('customServices', customServices)
     return entry
@@ -841,7 +854,11 @@ if (!gotSingleInstanceLock) {
     createTray()
     registerIpc()
     registerGlobalShortcuts()
-    void cacheMissingCustomIcons()
+    migrateInlineCustomIcons()
+    onServiceIconsChanged(() => mainWindow?.webContents.send('icons:changed'))
+    void syncServiceIcons()
+    // Reintenta cada 15 min por si se añadió una red sin conexión.
+    setInterval(() => void syncServiceIcons(), 15 * 60_000).unref()
     updater.startAutoUpdateChecks()
 
     app.on('activate', () => {
