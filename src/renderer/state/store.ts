@@ -85,6 +85,32 @@ interface UiState {
 // navegador normal.
 const NEW_TAB_URL = 'about:blank'
 
+function sameJson(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
+}
+
+function shareStructure(prev: AppState, next: AppState): AppState {
+  const profiles = next.profiles.map((np) => {
+    const pp = prev.profiles.find((p) => p.id === np.id)
+    if (!pp) return np
+    const services = np.services.map((ns) => {
+      const ps = pp.services.find((s) => s.instanceId === ns.instanceId)
+      return ps && sameJson(ps, ns) ? ps : ns
+    })
+    const servicesSame = services.length === pp.services.length && services.every((s, i) => s === pp.services[i])
+    if (servicesSame && sameJson({ ...pp, services: null }, { ...np, services: null })) return pp
+    return { ...np, services }
+  })
+  const profilesSame = profiles.length === prev.profiles.length && profiles.every((p, i) => p === prev.profiles[i])
+  return {
+    ...next,
+    profiles: profilesSame ? prev.profiles : profiles,
+    settings: sameJson(prev.settings, next.settings) ? prev.settings : next.settings,
+    extensions: sameJson(prev.extensions, next.extensions) ? prev.extensions : next.extensions,
+    customServices: sameJson(prev.customServices, next.customServices) ? prev.customServices : next.customServices
+  }
+}
+
 export const useStore = create<UiState>((set, get) => ({
   state: { profiles: [], settings: DEFAULT_SETTINGS, extensions: [], customServices: [], version: 1 },
   catalog: [],
@@ -114,13 +140,15 @@ export const useStore = create<UiState>((set, get) => ({
     // Ctrl+W.
     set({ state, catalog, loaded: true, activeInstanceId: null })
 
-    window.socialite.onStateChanged((next) => {
-      registerCustomCatalog(next.customServices)
+    window.socialite.onStateChanged((incoming) => {
+      registerCustomCatalog(incoming.customServices)
       set((prev) => {
-        const stillExists = next.profiles
-          .find((p) => p.id === next.settings.activeProfileId)
-          ?.services.some((s) => s.instanceId === prev.activeInstanceId)
-        return { state: next, activeInstanceId: stillExists ? prev.activeInstanceId : prev.activeInstanceId }
+        // Cada cambio llega como un objeto nuevo entero. Se conservan las referencias
+        // de lo que no cambió para que los componentes que dependen de un perfil, de
+        // una red o de los ajustes no se vuelvan a renderizar sin motivo.
+        const next = shareStructure(prev.state, incoming)
+        const stillExists = next.profiles.some((p) => p.services.some((s) => s.instanceId === prev.activeInstanceId))
+        return { state: next, activeInstanceId: stillExists ? prev.activeInstanceId : null }
       })
     })
   },
@@ -154,7 +182,7 @@ export const useStore = create<UiState>((set, get) => ({
       return { everOpened, recentInstances, unread, activeInstanceId: nextId, mainView: 'service' }
     }),
   setUnread: (instanceId, count) =>
-    set((prev) => ({ unread: { ...prev.unread, [instanceId]: count } })),
+    set((prev) => (prev.unread[instanceId] === count || (count === 0 && prev.unread[instanceId] === undefined) ? prev : { unread: { ...prev.unread, [instanceId]: count } })),
   openAddService: (open) => set({ addServiceOpen: open }),
   openSettings: (open) => set({ settingsOpen: open }),
   openCommandPalette: (open) => set({ commandPaletteOpen: open }),

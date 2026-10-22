@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { useStore } from '../state/store'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 
 // Diálogo de confirmación propio de la app — mismo estilo que el resto de modales y
 // sin depender del confirm() del sistema (que cambia de aspecto según el escritorio).
@@ -21,6 +22,7 @@ function Dialog({
 }): JSX.Element {
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   useEscapeClose(() => onResolve(false))
+  const trapRef = useFocusTrap<HTMLDivElement>()
 
   // El foco empieza en "Cancelar": una acción destructiva nunca debe quedar a un
   // Enter de distancia por accidente.
@@ -31,6 +33,7 @@ function Dialog({
   return (
     <div className="modal-overlay confirm-overlay" onMouseDown={() => onResolve(false)}>
       <div
+        ref={trapRef}
         className="modal-card confirm-card"
         role="alertdialog"
         aria-modal="true"

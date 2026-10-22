@@ -22,8 +22,14 @@ function extractUnread(title: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
+// Último valor enviado: el título cambia constantemente (animaciones, "escribiendo…")
+// y no hace falta molestar al proceso principal si el número no cambió.
+let lastReported = -1
+
 function reportTitle(): void {
   const count = extractUnread(document.title || '')
+  if (count === lastReported) return
+  lastReported = count
   ipcRenderer.sendToHost('socialite:unread', count)
 }
 
@@ -76,6 +82,18 @@ document.addEventListener(
     e.preventDefault()
     e.stopPropagation()
     ipcRenderer.sendToHost('socialite:open-link', url.href)
+  },
+  true
+)
+
+// Botones laterales del ratón (atrás = 3, adelante = 4): dentro de un <webview> no hacen
+// nada por sí solos, así que se los pasamos al host para que navegue el historial.
+window.addEventListener(
+  'mouseup',
+  (e) => {
+    if (e.button !== 3 && e.button !== 4) return
+    e.preventDefault()
+    ipcRenderer.sendToHost('socialite:nav', e.button === 3 ? 'back' : 'forward')
   },
   true
 )

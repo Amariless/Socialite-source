@@ -1,18 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronUp, ChevronDown, X } from 'lucide-react'
+import { visibleWebview } from '../lib/webview'
 
 // Buscar en la página (Ctrl+F) y zoom (Ctrl +/-/0) para la red o pestaña que se está
 // viendo. Un <webview> no trae barra de búsqueda ni atajos de zoom propios.
 // Las redes nativas (Outlook) usan otra vista y quedan fuera.
-function visibleWebview(): Electron.WebviewTag | null {
-  const all = document.querySelectorAll<Electron.WebviewTag>('.webview-stack webview')
-  for (const wv of all) {
-    // El contenedor de una red que no se ve tiene display:none → offsetParent es null.
-    if (wv.offsetParent !== null) return wv
-  }
-  return null
-}
-
 export default function PageTools(): JSX.Element | null {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')

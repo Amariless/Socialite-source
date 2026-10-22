@@ -35,6 +35,7 @@ const api = {
   setNativeViewBounds: (instanceId: string, bounds: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.send('nativeview:set-bounds', instanceId, bounds),
   setNativeViewVisible: (instanceId: string, visible: boolean) => ipcRenderer.send('nativeview:set-visible', instanceId, visible),
+  navigateNativeView: (instanceId: string, dir: 'back' | 'forward') => ipcRenderer.send('nativeview:nav', instanceId, dir),
   reloadNativeView: (instanceId: string) => ipcRenderer.send('nativeview:reload', instanceId),
   destroyNativeView: (instanceId: string) => ipcRenderer.send('nativeview:destroy', instanceId),
   onNativeViewUnread: (cb: (instanceId: string, count: number) => void): (() => void) => {
@@ -43,7 +44,6 @@ const api = {
     return () => ipcRenderer.removeListener('nativeview:unread-changed', listener)
   },
 
-  isDndActive: (): Promise<boolean> => ipcRenderer.invoke('dnd:is-active'),
   reportUnread: (instanceId: string, count: number) => ipcRenderer.send('unread:update', instanceId, count),
 
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),

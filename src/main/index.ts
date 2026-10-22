@@ -1,16 +1,15 @@
-import { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage, globalShortcut, nativeTheme, desktopCapturer, net } from 'electron'
+import { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage, globalShortcut, nativeTheme, desktopCapturer, Notification } from 'electron'
 import type { Session } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
-import { existsSync, readFileSync, writeFileSync, unlinkSync, readlinkSync } from 'fs'
-import { spawn } from 'child_process'
+import { readFileSync, writeFileSync } from 'fs'
 import { rm } from 'fs/promises'
 import { is } from './is'
 import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
 import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
 import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService } from '../shared/types'
-import { BROWSER_TAB_INSTANCE_ID, DEFAULT_SETTINGS } from '../shared/types'
+import { BROWSER_TAB_INSTANCE_ID } from '../shared/types'
 import { nanoid } from 'nanoid'
 import * as badge from './badge'
 import * as extensions from './extensions'
@@ -18,6 +17,16 @@ import * as nativeViews from './nativeViews'
 import { attachContextMenu } from './contextMenu'
 import { detectInstalledBrowsers } from './browserDetect'
 import * as updater from './updater'
+import { safeHttpUrl } from './urls'
+import { browserShortcutFromInput } from './shortcuts'
+import { sanitizedUserAgent } from './userAgent'
+import { getSettings } from './settings'
+import { isWithinDnd } from './dnd'
+import { cacheMissingCustomIcons, fetchIconDataUrl } from './customIcons'
+import { launchAppModeBrowser } from './externalBrowser'
+import { anotherInstanceIsAlive, writeOwnPidFile, removeOwnPidFile } from './singleInstance'
+import { sanitizeSettingsPatch, setPickedBrowserPath } from './settingsPatch'
+import { initDarkMode, reapplyAllDarkModes } from './darkMode'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -30,41 +39,34 @@ function broadcastState(): void {
   }
 }
 
-nativeViews.setGuestFocusHandler((profileId, instanceId) => handleGuestFocus(profileId, instanceId))
-// electron-store relee y parsea el JSON del disco en cada get(); los ajustes se consultan
-// por cada petición de red (bloqueo de rastreadores, permisos), así que se guardan en
-// memoria y se refrescan solo cuando cambian.
-let settingsCache = store.get('settings')
-store.onDidChange('settings', (next) => {
-  if (next) settingsCache = next
+initDarkMode((wc) => {
+  const meta = metaForSession(wc.session)
+  if (!meta) return 'off'
+  const valid = (m: unknown): 'off' | 'auto' | 'force' => (m === 'auto' || m === 'force' ? m : 'off')
+  if (meta.instanceId === BROWSER_TAB_INSTANCE_ID) return valid(getSettings().browserDarkMode)
+  const inst = store.get('profiles').find((p) => p.id === meta.profileId)?.services.find((x) => x.instanceId === meta.instanceId)
+  return valid(inst?.darkMode)
 })
-function getSettings(): typeof settingsCache {
-  return settingsCache
-}
+store.onDidChange('profiles', () => reapplyAllDarkModes())
+store.onDidChange('settings', () => reapplyAllDarkModes())
+nativeViews.setGuestFocusHandler((profileId, instanceId) => handleGuestFocus(profileId, instanceId))
 
 registerCustomCatalog(store.get('customServices'))
+store.onDidChange('customServices', (next) => registerCustomCatalog(next ?? []))
+
+// Varias escrituras seguidas (p.ej. arrastrar para reordenar) se agrupan en un solo
+// envío a la interfaz, en vez de serializar y mandar el estado completo por cada una.
+let broadcastTimer: NodeJS.Timeout | null = null
 store.onDidAnyChange(() => {
-  registerCustomCatalog(store.get('customServices'))
-  broadcastState()
+  if (broadcastTimer) return
+  broadcastTimer = setTimeout(() => {
+    broadcastTimer = null
+    broadcastState()
+  }, 40)
 })
 
 function partitionFor(profileId: string, instanceId: string): string {
   return `persist:${profileId}__${instanceId}`
-}
-
-// Solo http(s) llega a pestañas, al navegador del sistema o a un proceso hijo: una página
-// no puede mandarnos `file://`, `smb://` ni protocolos del sistema con un enlace. mailto:
-// se permite solo para abrirlo con el gestor de correo del sistema.
-function safeHttpUrl(raw: unknown, allowMailto = false): string | null {
-  if (typeof raw !== 'string') return null
-  try {
-    const u = new URL(raw)
-    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString()
-    if (allowMailto && u.protocol === 'mailto:') return u.toString()
-  } catch {
-    /* URL inválida */
-  }
-  return null
 }
 
 function metaCatalogId(profileId: string, instanceId: string): string | undefined {
@@ -91,98 +93,6 @@ function purgeInstance(profileId: string, instanceId: string): void {
   void Promise.all([ses.clearStorageData(), ses.clearCache()]).catch(() => undefined)
 }
 
-// Último ejecutable elegido a mano con el selector de archivos (ver browser:pick-custom).
-let pickedBrowserPath: string | null = null
-
-// Solo se aceptan ajustes conocidos y del tipo correcto. `externalBrowserPath` acaba en
-// un spawn(), así que además tiene que ser un navegador detectado o uno elegido por el
-// usuario con el selector: la interfaz no puede escribir una ruta cualquiera.
-function sanitizeSettingsPatch(raw: unknown): Partial<AppState['settings']> {
-  const out: Record<string, unknown> = {}
-  if (!raw || typeof raw !== 'object') return out
-  const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!(key in defaults)) continue
-    if (key === 'activeProfileId') {
-      if (value === null || (typeof value === 'string' && store.get('profiles').some((p) => p.id === value))) out[key] = value
-      continue
-    }
-    if (key === 'externalBrowserPath') {
-      const allowed = new Set([...detectInstalledBrowsers().map((b) => b.path), ...(pickedBrowserPath ? [pickedBrowserPath] : [])])
-      if (value === '' || (typeof value === 'string' && allowed.has(value))) out[key] = value
-      continue
-    }
-    if (typeof value === typeof defaults[key] && (typeof value !== 'object' || value === null || !Array.isArray(value))) out[key] = value
-  }
-  return out as Partial<AppState['settings']>
-}
-
-// Descarga el favicon de un sitio y lo devuelve como data URL, para guardarlo junto al
-// sitio personalizado: así el icono sigue ahí sin internet (antes se pedía a Google
-// cada vez que se abría la app y desaparecía si no había conexión).
-async function fetchIconDataUrl(domain: string, siteUrl: string): Promise<string | undefined> {
-  const candidates = [
-    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`,
-    new URL('/favicon.ico', siteUrl).toString()
-  ]
-  for (const src of candidates) {
-    try {
-      const res = await net.fetch(src, { signal: AbortSignal.timeout(8000) })
-      if (!res.ok) continue
-      const buf = Buffer.from(await res.arrayBuffer())
-      const img = nativeImage.createFromBuffer(buf)
-      // Google devuelve un globo genérico pequeño cuando no tiene el icono real.
-      if (img.isEmpty() || img.getSize().width < 32) continue
-      return `data:image/png;base64,${img.toPNG().toString('base64')}`
-    } catch {
-      /* sin conexión o sitio caído: probamos el siguiente */
-    }
-  }
-  return undefined
-}
-
-// Sitios personalizados que se crearon sin conexión (o antes de existir esta función)
-// y todavía no tienen su icono guardado: se reintenta al arrancar.
-async function cacheMissingCustomIcons(): Promise<void> {
-  const list = store.get('customServices')
-  let changed = false
-  const next = await Promise.all(
-    list.map(async (c) => {
-      if (c.iconDataUrl) return c
-      const iconDataUrl = await fetchIconDataUrl(c.domain, c.url)
-      if (!iconDataUrl) return c
-      changed = true
-      return { ...c, iconDataUrl }
-    })
-  )
-  if (changed) store.set('customServices', next)
-}
-
-// Atajos "de navegador" (Ctrl+T, Ctrl+W...) reconocidos tanto si el foco está en la
-// propia app como dentro de un <webview> (ver el porqué del segundo caso en
-// did-attach-webview, más abajo). Centralizado en un solo sitio para no tener dos
-// listas de combinaciones que se puedan desincronizar.
-function browserShortcutFromInput(input: Electron.Input): string | null {
-  if (input.type !== 'keyDown') return null
-  const cmd = input.control || input.meta
-  const key = input.key.toLowerCase()
-  if (cmd && key === 't' && !input.shift) return 'new-tab'
-  if (cmd && key === 't' && input.shift) return 'reopen-tab'
-  if (cmd && key === 'w') return 'close-tab'
-  if (cmd && key === 'l') return 'focus-address'
-  if (cmd && key === 'r') return 'reload'
-  if (cmd && key === 'tab' && !input.shift) return 'next-tab'
-  if (cmd && key === 'tab' && input.shift) return 'prev-tab'
-  // Alt+1..9 salta a la N-ésima red del perfil (Ctrl+1..9 lo usan muchas webs, p.ej. Slack).
-  if (input.alt && !cmd && !input.shift && /^[1-9]$/.test(key)) return `service-${key}`
-  if (cmd && key === 'f') return 'find'
-  if (cmd && (key === '=' || key === '+')) return 'zoom-in'
-  if (cmd && key === '-') return 'zoom-out'
-  if (cmd && key === '0') return 'zoom-reset'
-  if (input.alt && key === 'arrowleft') return 'back'
-  if (input.alt && key === 'arrowright') return 'forward'
-  return null
-}
 
 // Concedido/denegado en vivo, según el interruptor de la red, el maestro global y "No
 // molestar" — igual que si un usuario real hubiera concedido o denegado el permiso de
@@ -292,6 +202,16 @@ function configurePartition(partition: string, profileId: string, instanceId: st
     }
   })
 
+  // Aviso al terminar una descarga; al pulsarlo se abre la carpeta con el archivo.
+  ses.on('will-download', (_e, item) => {
+    item.once('done', (_ev, state) => {
+      if (state !== 'completed' || isWithinDnd()) return
+      const notification = new Notification({ title: 'Descarga completada', body: item.getFilename() })
+      notification.on('click', () => shell.showItemInFolder(item.getSavePath()))
+      notification.show()
+    })
+  })
+
   ses.setUserAgent(app.userAgentFallback)
 
   extensions.syncExtensionsForSession(partition, ses).catch((err) => console.warn('[Socialite] sync extensiones:', err))
@@ -301,35 +221,6 @@ async function resyncAllExtensions(): Promise<void> {
   for (const [partition, ses] of partitionSessions) {
     await extensions.syncExtensionsForSession(partition, ses)
   }
-}
-
-function isWithinDnd(): boolean {
-  const { dnd } = getSettings()
-  if (!dnd.enabled) return false
-  const now = new Date()
-  const cur = now.getHours() * 60 + now.getMinutes()
-  const [sh, sm] = dnd.start.split(':').map(Number)
-  const [eh, em] = dnd.end.split(':').map(Number)
-  const start = sh * 60 + sm
-  const end = eh * 60 + em
-  if (start === end) return false
-  if (start < end) return cur >= start && cur < end
-  return cur >= start || cur < end // cruza medianoche
-}
-
-// El user-agent por defecto de Electron trae de más: además de " Electron/x.y.z" al
-// final, inserta "<nombre-de-la-app>/<versión>" (p.ej. "socialite/0.1.0") justo antes
-// de "Chrome/…". Sitios como WhatsApp Web parsean el UA esperando el formato exacto de
-// Chrome real y ese token de más rompe su detección, mostrando avisos de "actualiza tu
-// navegador" o dejando la app colgada en la carga inicial. En vez de intentar "limpiar"
-// tokens conocidos uno a uno (fragil: cambia de mayúsculas, de orden…), reconstruimos un
-// user-agent de Chrome de libro desde cero, usando solo el SO real y la versión de
-// Chrome real que trae el Electron instalado.
-function sanitizedUserAgent(): string {
-  const raw = session.defaultSession.getUserAgent()
-  const osInfo = raw.match(/^Mozilla\/5\.0 \(([^)]+)\)/)?.[1] ?? 'X11; Linux x86_64'
-  const chromeVersion = raw.match(/Chrome\/(\S+)/)?.[1] ?? '130.0.0.0'
-  return `Mozilla/5.0 (${osInfo}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`
 }
 
 function applyLoginItemSettings(): void {
@@ -347,57 +238,54 @@ function iconPath(): string {
   return join(__dirname, '../../build/icon-256.png')
 }
 
-// Google (y Microsoft) bloquean el inicio de sesión dentro de navegadores embebidos
-// como Electron — es una política antiphishing deliberada, no algo que se arregle
-// imitando mejor a Chrome. La única forma legítima de que acepten el login es que sea
-// un navegador de verdad. Por eso, para esto en concreto, lanzamos un navegador
-// Chromium real instalado en el sistema (Brave, Chrome, Edge...) en "modo app" (sin
-// barra de direcciones ni pestañas, como si fuera una ventana nativa más), con un
-// perfil propio por cada perfil de Socialite — así la sesión de Google queda guardada
-// y compartida dentro de ese mismo perfil, sin tocar tu navegador normal para nada.
-function resolveExternalBrowserPath(): string | null {
-  const configured = getSettings().externalBrowserPath
-  if (configured && existsSync(configured)) return configured
-  return detectInstalledBrowsers()[0]?.path ?? null
-}
-
-function launchAppModeBrowser(profileId: string, rawUrl: string): void {
-  const url = safeHttpUrl(rawUrl)
-  // El id de perfil acaba en una ruta del disco: solo vale uno que de verdad exista.
-  if (!url || !store.get('profiles').some((p) => p.id === profileId)) return
-  const browserPath = resolveExternalBrowserPath()
-  if (!browserPath) {
-    dialog.showErrorBox(
-      'No encontré ningún navegador',
-      'No detecté Chrome, Brave, Edge, Vivaldi, Opera ni Chromium instalados. Instala uno, o elegilo a mano en Ajustes → General.'
-    )
-    return
-  }
-  const profileDir = join(app.getPath('userData'), 'external-browser-profiles', profileId)
-  const child = spawn(browserPath, [`--app=${url}`, `--user-data-dir=${profileDir}`], { detached: true, stdio: 'ignore' })
-  child.unref()
-}
-
-function createTray(): void {
-  const icon = nativeImage.createFromPath(iconPath()).resize({ width: 32, height: 32 })
-  tray = new Tray(icon)
-  tray.setToolTip('Socialite')
-  const menu = Menu.buildFromTemplate([
+function buildTrayMenu(): Electron.Menu {
+  const settings = getSettings()
+  const focusLeft = settings.focusUntil - Date.now()
+  const startFocus = (minutes: number) => () => store.set('settings.focusUntil', Date.now() + minutes * 60_000)
+  return Menu.buildFromTemplate([
     { label: 'Abrir Socialite', click: () => showWindow('tray-menu') },
     { type: 'separator' },
     {
       label: 'No molestar',
       type: 'checkbox',
-      checked: getSettings().dnd.enabled,
+      checked: settings.dnd.enabled,
       click: (item) => {
         store.set('settings.dnd.enabled', item.checked)
       }
     },
+    {
+      label: focusLeft > 0 ? `Concentración (${Math.ceil(focusLeft / 60_000)} min restantes)` : 'Modo concentración',
+      submenu: [
+        { label: '25 minutos', click: startFocus(25) },
+        { label: '50 minutos', click: startFocus(50) },
+        { label: '2 horas', click: startFocus(120) },
+        { label: 'Desactivar', enabled: focusLeft > 0, click: () => store.set('settings.focusUntil', 0) }
+      ]
+    },
     { type: 'separator' },
     { label: 'Salir', click: () => { isQuitting = true; app.quit() } }
   ])
-  tray.setContextMenu(menu)
+}
+
+let trayRefreshTimer: NodeJS.Timeout | null = null
+
+function refreshTray(): void {
+  if (!tray) return
+  tray.setContextMenu(buildTrayMenu())
+  const { focusUntil } = getSettings()
+  tray.setToolTip(focusUntil > Date.now() ? 'Socialite — modo concentración' : 'Socialite')
+  // Al terminar el modo concentración, el menú y el tooltip se actualizan solos.
+  if (trayRefreshTimer) clearTimeout(trayRefreshTimer)
+  const left = focusUntil - Date.now()
+  if (left > 0) trayRefreshTimer = setTimeout(refreshTray, Math.min(left + 500, 60_000))
+}
+
+function createTray(): void {
+  const icon = nativeImage.createFromPath(iconPath()).resize({ width: 32, height: 32 })
+  tray = new Tray(icon)
+  refreshTray()
   tray.on('click', () => showWindow('tray-click'))
+  store.onDidChange('settings', () => refreshTray())
 }
 
 // Salto pendiente: una red pidió atención mientras la ventana estaba oculta o en segundo
@@ -567,6 +455,11 @@ function createWindow(): void {
       mainWindow.webContents.send('window:maximized-changed', mainWindow.isMaximized())
     }
   }
+  // Windows y Linux (X11) entregan los botones atrás/adelante del ratón como "app-command".
+  mainWindow.on('app-command', (_e, command) => {
+    if (command === 'browser-backward') mainWindow?.webContents.send('shortcut:action', 'back')
+    if (command === 'browser-forward') mainWindow?.webContents.send('shortcut:action', 'forward')
+  })
   mainWindow.on('maximize', notifyMaximizedState)
   mainWindow.on('unmaximize', notifyMaximizedState)
 
@@ -715,6 +608,10 @@ function registerIpc(): void {
     nativeViews.setNativeViewVisible(instanceId, visible)
   })
 
+  ipcMain.on('nativeview:nav', (_e, instanceId: string, dir: string) => {
+    if (dir === 'back' || dir === 'forward') nativeViews.navigateNativeView(instanceId, dir)
+  })
+
   ipcMain.on('nativeview:reload', (_e, instanceId: string) => {
     nativeViews.reloadNativeView(instanceId)
   })
@@ -732,7 +629,6 @@ function registerIpc(): void {
     sendOpenTab(url)
   })
 
-  ipcMain.handle('dnd:is-active', () => isWithinDnd())
 
   ipcMain.on('unread:update', (_e, instanceId: string, count: number) => {
     badge.setUnread(instanceId, count, mainWindow)
@@ -902,7 +798,7 @@ function registerIpc(): void {
       properties: ['openFile']
     })
     if (canceled || filePaths.length === 0) return null
-    pickedBrowserPath = filePaths[0]
+    setPickedBrowserPath(filePaths[0])
     return filePaths[0]
   })
 
@@ -922,57 +818,6 @@ function registerGlobalShortcuts(): void {
       showWindow('global-shortcut')
     }
   })
-}
-
-function pidFilePath(): string {
-  return join(app.getPath('userData'), 'socialite.pid')
-}
-
-// requestSingleInstanceLock() por sí solo debería bastar, pero en la práctica llegaron
-// a convivir dos procesos completos de Socialite (probablemente porque una
-// reinstalación del paquete reemplazó el binario mientras la instancia anterior seguía
-// viva, oculta en la bandeja, y el candado de Electron no lo detectó). Añadimos un
-// segundo cerrojo, más tosco pero infalible: un archivo con el PID de quien tiene la
-// app abierta ahora mismo. En Linux, además, comprobamos vía /proc que ese PID sigue
-// siendo de verdad un proceso de Socialite y no otro programa cualquiera que haya
-// reciclado ese número tras un reinicio.
-function anotherInstanceIsAlive(): boolean {
-  let pid: number
-  try {
-    pid = parseInt(readFileSync(pidFilePath(), 'utf-8').trim(), 10)
-  } catch {
-    return false // no hay archivo de PID todavía: es la primera vez que se abre
-  }
-  if (!pid || pid === process.pid) return false
-  try {
-    process.kill(pid, 0) // no mata nada (señal 0): lanza si ese PID ya no existe
-  } catch {
-    return false
-  }
-  if (process.platform === 'linux') {
-    try {
-      return readlinkSync(`/proc/${pid}/exe`).toLowerCase().includes('socialite')
-    } catch {
-      return false // no pudimos confirmar de quién es ese PID -> lo damos por muerto
-    }
-  }
-  return true
-}
-
-function writeOwnPidFile(): void {
-  try {
-    writeFileSync(pidFilePath(), String(process.pid))
-  } catch (err) {
-    console.warn('[Socialite] no se pudo escribir el archivo de PID:', err)
-  }
-}
-
-function removeOwnPidFile(): void {
-  try {
-    unlinkSync(pidFilePath())
-  } catch {
-    // nada que borrar
-  }
 }
 
 // Solo una instancia a la vez: además de ser confuso tener varios iconos en la

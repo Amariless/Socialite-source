@@ -63,17 +63,21 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
           autoFocus
           className="command-input"
           aria-label="Buscar o saltar a una red"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="command-listbox"
+          aria-activedescendant={results[selected] ? `command-opt-${results[selected].instanceId}` : undefined}
           placeholder="Saltar a una red social o perfil…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <div className="command-results">
+        <div className="command-results" id="command-listbox" role="listbox" aria-label="Resultados">
           {results.map((r, i) => {
             const instance = state.profiles.find((p) => p.id === r.profileId)?.services.find((s) => s.instanceId === r.instanceId)
             const entry = instance ? getCatalogEntry(instance.catalogId) : null
             return (
-              <button key={r.instanceId} className={`command-item${i === selected ? ' selected' : ''}`} onClick={() => pick(r)} onMouseEnter={() => setSelected(i)}>
+              <button key={r.instanceId} id={`command-opt-${r.instanceId}`} role="option" aria-selected={i === selected} tabIndex={-1} className={`command-item${i === selected ? ' selected' : ''}`} onClick={() => pick(r)} onMouseEnter={() => setSelected(i)}>
                 {entry && <ServiceIcon service={entry} size={20} radius={6} />}
                 {r.label}
                 <small>{r.profileLabel}</small>

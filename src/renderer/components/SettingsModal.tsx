@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { X, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw } from 'lucide-react'
 import { useStore } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
-import Switch from './Switch'
+import Switch, { SwitchLabelContext } from './Switch'
 import ProfileModal from './ProfileModal'
 import DetectExtensionsModal from './DetectExtensionsModal'
-import type { DetectedBrowser, InstalledExtension, Profile, UpdateStatus } from '../../shared/types'
+import type { DarkMode, DetectedBrowser, InstalledExtension, Profile, UpdateStatus } from '../../shared/types'
 import { ProfileIcon } from '../profileIcons'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 
 type Tab = 'general' | 'profiles' | 'notifications' | 'extensions' | 'privacy' | 'about'
 
@@ -22,11 +23,12 @@ const TABS: { id: Tab; label: string; icon: typeof Settings2 }[] = [
 
 export default function SettingsModal({ onClose }: { onClose: () => void }): JSX.Element {
   useEscapeClose(onClose)
+  const trapRef = useFocusTrap<HTMLDivElement>()
   const [tab, setTab] = useState<Tab>('general')
 
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal-card" style={{ width: 800 }} role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={trapRef} className="modal-card" style={{ width: 800 }} role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2 id="settings-title">Ajustes</h2>
           <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">
@@ -34,15 +36,15 @@ export default function SettingsModal({ onClose }: { onClose: () => void }): JSX
           </button>
         </div>
         <div className="settings-layout">
-          <div className="settings-nav">
+          <div className="settings-nav" role="tablist" aria-orientation="vertical">
             {TABS.map((t) => (
-              <button key={t.id} className={`settings-nav-btn${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)}>
+              <button key={t.id} role="tab" aria-selected={tab === t.id} className={`settings-nav-btn${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)}>
                 <t.icon size={15} />
                 {t.label}
               </button>
             ))}
           </div>
-          <div className="settings-panel">
+          <div className="settings-panel" role="tabpanel">
             {tab === 'general' && <GeneralTab />}
             {tab === 'profiles' && <ProfilesTab />}
             {tab === 'notifications' && <NotificationsTab />}
@@ -63,7 +65,7 @@ function Row({ label, desc, children }: { label: string; desc?: string; children
         <div className="settings-row-label">{label}</div>
         {desc && <div className="settings-row-desc">{desc}</div>}
       </div>
-      {children}
+      <SwitchLabelContext.Provider value={label}>{children}</SwitchLabelContext.Provider>
     </div>
   )
 }
@@ -92,8 +94,32 @@ function GeneralTab(): JSX.Element {
         <Switch on={settings.startAtLogin} onChange={(v) => update({ startAtLogin: v })} />
       </Row>
 
-      <Row label="Minimizar a la bandeja" desc="El botón de minimizar oculta la ventana en vez de mostrarla en la barra de tareas.">
-        <Switch on={settings.minimizeToTray} onChange={(v) => update({ minimizeToTray: v })} />
+      <Row label="Hibernar redes sin usar" desc="Descarga de memoria las redes silenciadas (o sin notificaciones) que llevan este tiempo sin abrirse. Nunca afecta a redes con avisos activados, mensajes sin leer o sonido. Clic derecho en una red → 'Mantener siempre activa' para excluirla.">
+        <select
+          className="text-input"
+          aria-label="Hibernar redes sin usar"
+          value={settings.hibernateAfterMinutes ?? 30}
+          onChange={(e) => update({ hibernateAfterMinutes: Number(e.target.value) })}
+        >
+          <option value={0}>Nunca</option>
+          <option value={15}>Tras 15 min</option>
+          <option value={30}>Tras 30 min</option>
+          <option value={60}>Tras 1 hora</option>
+          <option value={120}>Tras 2 horas</option>
+        </select>
+      </Row>
+
+      <Row label="Modo oscuro en el navegador" desc="Para las pestañas de navegador de arriba. 'Si el sitio lo tiene' usa el tema oscuro propio de cada web; 'Forzar' invierte los colores de cualquier página. Cada red social tiene el suyo (clic derecho sobre ella).">
+        <select
+          className="text-input"
+          aria-label="Modo oscuro en el navegador"
+          value={settings.browserDarkMode ?? 'off'}
+          onChange={(e) => update({ browserDarkMode: e.target.value as DarkMode })}
+        >
+          <option value="off">Desactivado</option>
+          <option value="auto">Si el sitio lo tiene</option>
+          <option value="force">Forzar (invertir colores)</option>
+        </select>
       </Row>
 
       <Row label="Cerrar a la bandeja" desc="El botón de cerrar mantiene Socialite corriendo en segundo plano para no perder notificaciones.">
@@ -192,6 +218,37 @@ function ProfilesTab(): JSX.Element {
   )
 }
 
+function FocusModeRow({ focusUntil }: { focusUntil: number }): JSX.Element {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(t)
+  }, [])
+  const left = focusUntil - now
+  const active = left > 0
+  const start = (minutes: number): Promise<unknown> => window.socialite.updateSettings({ focusUntil: Date.now() + minutes * 60_000 })
+  return (
+    <Row
+      label="Modo concentración"
+      desc={active ? `Todas las notificaciones en silencio. Quedan ${Math.ceil(left / 60_000)} min.` : 'Silencia todas las notificaciones durante un rato, sin tocar tu horario.'}
+    >
+      <div style={{ display: 'flex', gap: 6 }}>
+        {active ? (
+          <button className="btn btn-secondary" onClick={() => window.socialite.updateSettings({ focusUntil: 0 })}>
+            Desactivar
+          </button>
+        ) : (
+          [25, 50, 120].map((m) => (
+            <button key={m} className="btn btn-secondary" onClick={() => start(m)}>
+              {m >= 60 ? `${m / 60} h` : `${m} min`}
+            </button>
+          ))
+        )}
+      </div>
+    </Row>
+  )
+}
+
 function NotificationsTab(): JSX.Element {
   const state = useStore((s) => s.state)
   const settings = state.settings
@@ -220,10 +277,6 @@ function NotificationsTab(): JSX.Element {
         <Switch on={settings.focusOnNotificationClick} onChange={(v) => update({ focusOnNotificationClick: v })} />
       </Row>
 
-      <Row label="Sonido" desc="Reproducir sonido con las notificaciones (según lo permita cada sitio).">
-        <Switch on={settings.soundEnabled} onChange={(v) => update({ soundEnabled: v })} />
-      </Row>
-
       <Row label="No molestar" desc="Silencia todas las notificaciones durante un horario fijo.">
         <Switch on={settings.dnd.enabled} onChange={(v) => updateDnd({ enabled: v })} />
       </Row>
@@ -237,6 +290,29 @@ function NotificationsTab(): JSX.Element {
           </div>
         </Row>
       )}
+
+      {settings.dnd.enabled && (
+        <Row label="Días" desc="Los días de la semana en que aplica el horario.">
+          <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="Días del horario">
+            {['D', 'L', 'M', 'X', 'J', 'V', 'S'].map((d, i) => {
+              const on = (settings.dnd.days ?? []).includes(i)
+              return (
+                <button
+                  key={i}
+                  className={`day-chip${on ? ' on' : ''}`}
+                  aria-pressed={on}
+                  aria-label={['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][i]}
+                  onClick={() => updateDnd({ days: on ? settings.dnd.days.filter((x) => x !== i) : [...settings.dnd.days, i].sort() })}
+                >
+                  {d}
+                </button>
+              )
+            })}
+          </div>
+        </Row>
+      )}
+
+      <FocusModeRow focusUntil={settings.focusUntil} />
 
       <div className="catalog-category" style={{ marginTop: 20 }}>
         Por red social

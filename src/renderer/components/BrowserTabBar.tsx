@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, X, ArrowLeft, ArrowRight, RotateCw, Globe } from 'lucide-react'
+import { Plus, X, ArrowLeft, ArrowRight, RotateCw, Globe, Copy } from 'lucide-react'
 import { useStore } from '../state/store'
 import type { BrowserNavHandle } from './BrowserWebview'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
@@ -57,8 +57,8 @@ export default function BrowserTabBar({
 
   function tabMenuItems(tabId: string, url: string): ContextMenuItem[] {
     return [
-      { label: 'Duplicar pestaña', onClick: () => openNewBrowserTab(url) },
-      { label: 'Cerrar pestaña', danger: true, onClick: () => closeBrowserTab(tabId) }
+      { label: 'Duplicar pestaña', icon: Copy, onClick: () => openNewBrowserTab(url) },
+      { label: 'Cerrar pestaña', icon: X, danger: true, separatorBefore: true, onClick: () => closeBrowserTab(tabId) }
     ]
   }
 

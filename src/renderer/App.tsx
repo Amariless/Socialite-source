@@ -8,6 +8,7 @@ import AddServiceModal from './components/AddServiceModal'
 import SettingsModal from './components/SettingsModal'
 import CommandPalette from './components/CommandPalette'
 import ConfirmDialog from './components/ConfirmDialog'
+import { navigateHistory } from './lib/webview'
 
 export default function App(): JSX.Element {
   const init = useStore((s) => s.init)
@@ -45,6 +46,18 @@ export default function App(): JSX.Element {
       }
       s.setActiveInstance(instanceId)
     })
+  }, [])
+
+  // Botones laterales del ratón sobre la propia interfaz (barra de pestañas, etc.).
+  useEffect(() => {
+    function onMouseUp(e: MouseEvent): void {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault()
+        navigateHistory(e.button === 3 ? 'back' : 'forward')
+      }
+    }
+    window.addEventListener('mouseup', onMouseUp)
+    return () => window.removeEventListener('mouseup', onMouseUp)
   }, [])
 
   useEffect(() => {

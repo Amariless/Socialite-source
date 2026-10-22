@@ -52,6 +52,14 @@ function migrate(): void {
   if ('devFolderPath' in settings) {
     store.delete('settings.devFolderPath' as never)
   }
+  if (settings.dnd.days === undefined) {
+    store.set('settings.dnd.days', DEFAULT_SETTINGS.dnd.days)
+  }
+  if (settings.focusUntil === undefined) store.set('settings.focusUntil', 0)
+  if (settings.hibernateAfterMinutes === undefined) {
+    store.set('settings.hibernateAfterMinutes', DEFAULT_SETTINGS.hibernateAfterMinutes)
+  }
+  if (settings.browserDarkMode === undefined) store.set('settings.browserDarkMode', 'off')
   if (settings.focusOnNotificationClick === undefined) {
     store.set('settings.focusOnNotificationClick', DEFAULT_SETTINGS.focusOnNotificationClick)
   }

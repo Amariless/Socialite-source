@@ -61,6 +61,16 @@ export function createNativeView(win: BrowserWindow, profileId: string, instance
   // que es la señal más cercana disponible a "quiero ver esto" sin automatizar el sitio.
   view.webContents.on('focus', () => guestFocusHandler?.(profileId, instanceId))
 
+  // Si el proceso de la vista se cae, se recarga sola (hasta 3 veces seguidas).
+  let crashes = 0
+  view.webContents.on('render-process-gone', (_e, details) => {
+    if (details.reason === 'clean-exit' || crashes >= 3 || view.webContents.isDestroyed()) return
+    crashes += 1
+    setTimeout(() => {
+      if (!view.webContents.isDestroyed()) view.webContents.reload()
+    }, 1500)
+  })
+
   win.contentView.addChildView(view)
   view.webContents.loadURL(url)
 
@@ -89,6 +99,19 @@ export function setNativeViewVisible(instanceId: string, visible: boolean): void
     entry.view.setVisible(false)
     entry.view.setBounds(ZERO_BOUNDS)
   }
+}
+
+let lastNativeNav = 0
+
+export function navigateNativeView(instanceId: string, dir: 'back' | 'forward'): void {
+  // Misma protección que en la interfaz: ignora una orden casi simultánea duplicada.
+  const now = Date.now()
+  if (now - lastNativeNav < 300) return
+  lastNativeNav = now
+  const history = views.get(instanceId)?.view.webContents.navigationHistory
+  if (!history) return
+  if (dir === 'back' && history.canGoBack()) history.goBack()
+  if (dir === 'forward' && history.canGoForward()) history.goForward()
 }
 
 export function reloadNativeView(instanceId: string): void {

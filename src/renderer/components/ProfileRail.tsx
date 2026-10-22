@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, Settings } from 'lucide-react'
+import { Plus, Settings, Pencil, Trash2 } from 'lucide-react'
 import { useStore } from '../state/store'
 import type { Profile } from '../../shared/types'
 import ProfileModal from './ProfileModal'
@@ -7,7 +7,8 @@ import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import { ProfileIcon } from '../profileIcons'
 
 export default function ProfileRail(): JSX.Element {
-  const state = useStore((s) => s.state)
+  const profiles = useStore((s) => s.state.profiles)
+  const activeProfileId = useStore((s) => s.state.settings.activeProfileId)
   const unread = useStore((s) => s.unread)
   const setActiveInstance = useStore((s) => s.setActiveInstance)
   const openSettings = useStore((s) => s.openSettings)
@@ -22,12 +23,12 @@ export default function ProfileRail(): JSX.Element {
 
   const unreadByProfile = useMemo(() => {
     const map = new Map<string, number>()
-    for (const p of state.profiles) {
+    for (const p of profiles) {
       const total = p.services.reduce((sum, s) => sum + (unread[s.instanceId] ?? 0), 0)
       map.set(p.id, total)
     }
     return map
-  }, [state.profiles, unread])
+  }, [profiles, unread])
 
   async function selectProfile(p: Profile): Promise<void> {
     await window.socialite.setActiveProfile(p.id)
@@ -38,11 +39,13 @@ export default function ProfileRail(): JSX.Element {
 
   function menuItems(p: Profile): ContextMenuItem[] {
     return [
-      { label: 'Cambiar nombre / icono…', onClick: () => setEditing(p) },
+      { label: 'Cambiar nombre / icono…', icon: Pencil, onClick: () => setEditing(p) },
       {
         label: 'Eliminar perfil',
+        icon: Trash2,
+        separatorBefore: true,
         danger: true,
-        disabled: state.profiles.length <= 1,
+        disabled: profiles.length <= 1,
         onClick: async () => {
           const ok = await confirmAction({
             title: `¿Eliminar el perfil "${p.name}"?`,
@@ -58,9 +61,9 @@ export default function ProfileRail(): JSX.Element {
 
   return (
     <div className="profile-rail">
-      {state.profiles.map((p) => {
+      {profiles.map((p) => {
         const count = unreadByProfile.get(p.id) ?? 0
-        const active = p.id === state.settings.activeProfileId
+        const active = p.id === activeProfileId
         return (
           <button
             key={p.id}

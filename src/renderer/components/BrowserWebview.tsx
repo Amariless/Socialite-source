@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { navigateHistory } from '../lib/webview'
 import { useStore, type BrowserTab } from '../state/store'
 import { BROWSER_TAB_INSTANCE_ID } from '../../shared/types'
 
@@ -16,7 +17,7 @@ interface Props {
   tab: BrowserTab
   preloadUrl: string
   visible: boolean
-  onUpdate: (patch: Partial<BrowserTab>) => void
+  onUpdate: (id: string, patch: Partial<BrowserTab>) => void
   registerNav: (id: string, handle: BrowserNavHandle) => void
 }
 
@@ -30,7 +31,7 @@ function normalizeUrl(input: string): string {
 
 export { normalizeUrl }
 
-export default function BrowserWebview({ profileId, tab, preloadUrl, visible, onUpdate, registerNav }: Props): JSX.Element {
+function BrowserWebview({ profileId, tab, preloadUrl, visible, onUpdate, registerNav }: Props): JSX.Element {
   const webviewRef = useRef<Electron.WebviewTag | null>(null)
   const [partition, setPartition] = useState<string | null>(null)
 
@@ -51,16 +52,16 @@ export default function BrowserWebview({ profileId, tab, preloadUrl, visible, on
     if (!el) return
 
     function onDidStartLoading(): void {
-      onUpdate({ loading: true })
+      onUpdate(tab.id, { loading: true })
     }
     function onDidStopLoading(): void {
-      onUpdate({ loading: false })
+      onUpdate(tab.id, { loading: false })
     }
     function onPageTitleUpdated(e: Electron.PageTitleUpdatedEvent): void {
-      onUpdate({ title: e.title })
+      onUpdate(tab.id, { title: e.title })
     }
     function onPageFaviconUpdated(e: Electron.PageFaviconUpdatedEvent): void {
-      onUpdate({ favicon: e.favicons[0] })
+      onUpdate(tab.id, { favicon: e.favicons[0] })
     }
     // canGoBack()/canGoForward() lanzan una excepción si el <webview> todavía no se
     // adjuntó a su guest (pasa si se llaman justo al montar, antes de "dom-ready") — y
@@ -90,27 +91,30 @@ export default function BrowserWebview({ profileId, tab, preloadUrl, visible, on
       refreshNav()
     }
     function onDidNavigate(e: Electron.DidNavigateEvent): void {
-      onUpdate({ url: e.url })
+      onUpdate(tab.id, { url: e.url })
       refreshNav()
     }
     function onDidNavigateInPage(e: Electron.DidNavigateInPageEvent): void {
-      onUpdate({ url: e.url })
+      onUpdate(tab.id, { url: e.url })
       refreshNav()
     }
     function onIpcMessage(e: Electron.IpcMessageEvent): void {
+      if (e.channel === 'socialite:nav') {
+        navigateHistory(e.args?.[0] === 'forward' ? 'forward' : 'back')
+      }
       if (e.channel === 'socialite:open-link') {
         useStore.getState().openNewBrowserTab(e.args?.[0] as string)
       }
     }
 
-    el.addEventListener('ipc-message', onIpcMessage as any)
+    el.addEventListener('ipc-message', onIpcMessage)
     el.addEventListener('did-start-loading', onDidStartLoading)
     el.addEventListener('did-stop-loading', onDidStopLoading)
-    el.addEventListener('page-title-updated', onPageTitleUpdated as any)
-    el.addEventListener('page-favicon-updated', onPageFaviconUpdated as any)
+    el.addEventListener('page-title-updated', onPageTitleUpdated)
+    el.addEventListener('page-favicon-updated', onPageFaviconUpdated)
     el.addEventListener('dom-ready', onDomReady)
-    el.addEventListener('did-navigate', onDidNavigate as any)
-    el.addEventListener('did-navigate-in-page', onDidNavigateInPage as any)
+    el.addEventListener('did-navigate', onDidNavigate)
+    el.addEventListener('did-navigate-in-page', onDidNavigateInPage)
 
     // Registro inicial "a ciegas" (sin canGoBack/canGoForward reales, se corrigen en
     // cuanto llegue el primer dom-ready) para que los botones existan desde ya.
@@ -124,14 +128,14 @@ export default function BrowserWebview({ profileId, tab, preloadUrl, visible, on
     })
 
     return () => {
-      el.removeEventListener('ipc-message', onIpcMessage as any)
+      el.removeEventListener('ipc-message', onIpcMessage)
       el.removeEventListener('did-start-loading', onDidStartLoading)
       el.removeEventListener('did-stop-loading', onDidStopLoading)
-      el.removeEventListener('page-title-updated', onPageTitleUpdated as any)
-      el.removeEventListener('page-favicon-updated', onPageFaviconUpdated as any)
+      el.removeEventListener('page-title-updated', onPageTitleUpdated)
+      el.removeEventListener('page-favicon-updated', onPageFaviconUpdated)
       el.removeEventListener('dom-ready', onDomReady)
-      el.removeEventListener('did-navigate', onDidNavigate as any)
-      el.removeEventListener('did-navigate-in-page', onDidNavigateInPage as any)
+      el.removeEventListener('did-navigate', onDidNavigate)
+      el.removeEventListener('did-navigate-in-page', onDidNavigateInPage)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partition])
@@ -151,3 +155,5 @@ export default function BrowserWebview({ profileId, tab, preloadUrl, visible, on
     </div>
   )
 }
+
+export default memo(BrowserWebview)

@@ -4,9 +4,11 @@ import { useStore, useActiveProfile } from '../state/store'
 import { CATEGORIES } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 
 export default function AddServiceModal({ onClose }: { onClose: () => void }): JSX.Element {
   useEscapeClose(onClose)
+  const trapRef = useFocusTrap<HTMLDivElement>()
   const catalog = useStore((s) => s.catalog)
   const customServices = useStore((s) => s.state.customServices)
   const profile = useActiveProfile()
@@ -54,7 +56,7 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
 
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-service-title" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={trapRef} className="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-service-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2 id="add-service-title">Añadir red social a "{profile?.name}"</h2>
           <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCw, ExternalLink, Bell, BellOff, LogIn } from 'lucide-react'
 import { useStore, useActiveProfile, activeProfile } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
@@ -8,9 +8,12 @@ import BrowserWebview, { type BrowserNavHandle } from './BrowserWebview'
 import BrowserTabBar from './BrowserTabBar'
 import EmptyState from './EmptyState'
 import PageTools from './PageTools'
+import { navigateHistory } from '../lib/webview'
+import { useHibernation } from '../hooks/useHibernation'
 
 export default function MainArea(): JSX.Element {
   const profile = useActiveProfile()
+  useHibernation()
   const allProfiles = useStore((s) => s.state.profiles)
   const activeInstanceId = useStore((s) => s.activeInstanceId)
   const everOpened = useStore((s) => s.everOpened)
@@ -24,6 +27,23 @@ export default function MainArea(): JSX.Element {
   const reloadFns = useRef<Map<string, () => void>>(new Map())
   const browserNavHandles = useRef<Map<string, BrowserNavHandle>>(new Map())
   const [, forceRerender] = useState(0)
+
+  // Callbacks estables (no se recrean en cada render) para que las redes y pestañas,
+  // que están memoizadas, no se vuelvan a renderizar cuando cambia algo ajeno a ellas.
+  const handleUnread = useCallback(
+    (instanceId: string, count: number): void => {
+      setUnread(instanceId, count)
+      window.socialite.reportUnread(instanceId, count)
+    },
+    [setUnread]
+  )
+  const registerReload = useCallback((id: string, fn: () => void): void => {
+    reloadFns.current.set(id, fn)
+  }, [])
+  const registerNav = useCallback((id: string, handle: BrowserNavHandle): void => {
+    browserNavHandles.current.set(id, handle)
+    forceRerender((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     window.socialite.getWebviewPreloadPath().then(setPreloadUrl)
@@ -100,10 +120,8 @@ export default function MainArea(): JSX.Element {
           window.dispatchEvent(new CustomEvent('socialite:page-action', { detail: action }))
           break
         case 'back':
-          if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.back()
-          break
         case 'forward':
-          if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.forward()
+          navigateHistory(action)
           break
         case 'reload':
           if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.reload()
@@ -191,10 +209,6 @@ export default function MainArea(): JSX.Element {
                 const entry = getCatalogEntry(instance.catalogId)
                 if (!entry) return null
                 const isVisible = !isBrowserView && p.id === profile.id && instance.instanceId === activeInstanceId
-                const onUnread = (count: number): void => {
-                  setUnread(instance.instanceId, count)
-                  window.socialite.reportUnread(instance.instanceId, count)
-                }
                 if (entry.embedMode === 'native') {
                   return (
                     <NativeViewSlot
@@ -203,8 +217,8 @@ export default function MainArea(): JSX.Element {
                       instance={instance}
                       entry={entry}
                       visible={isVisible}
-                      onUnread={onUnread}
-                      registerReload={(id, fn) => reloadFns.current.set(id, fn)}
+                      onUnread={handleUnread}
+                      registerReload={registerReload}
                     />
                   )
                 }
@@ -216,8 +230,8 @@ export default function MainArea(): JSX.Element {
                     entry={entry}
                     preloadUrl={preloadUrl}
                     visible={isVisible}
-                    onUnread={onUnread}
-                    registerReload={(id, fn) => reloadFns.current.set(id, fn)}
+                    onUnread={handleUnread}
+                    registerReload={registerReload}
                   />
                 )
               })
@@ -231,11 +245,8 @@ export default function MainArea(): JSX.Element {
               tab={tab}
               preloadUrl={preloadUrl}
               visible={isBrowserView && tab.id === activeBrowserTabId}
-              onUpdate={(patch) => updateBrowserTab(tab.id, patch)}
-              registerNav={(id, handle) => {
-                browserNavHandles.current.set(id, handle)
-                forceRerender((n) => n + 1)
-              }}
+              onUpdate={updateBrowserTab}
+              registerNav={registerNav}
             />
           ))}
       </div>

@@ -18,6 +18,8 @@ export interface CatalogService {
   iconDataUrl?: string
 }
 
+export type DarkMode = 'off' | 'auto' | 'force'
+
 export interface ServiceInstance {
   instanceId: string
   catalogId: string
@@ -25,6 +27,10 @@ export interface ServiceInstance {
   notificationsEnabled: boolean
   order: number
   muted?: boolean
+  // Nunca hibernar esta red, aunque lleve rato sin usarse.
+  keepAlive?: boolean
+  // Modo oscuro de esta red (ver main/darkMode.ts). Sin definir = desactivado.
+  darkMode?: DarkMode
 }
 
 export interface Profile {
@@ -39,6 +45,9 @@ export interface DndSchedule {
   enabled: boolean
   start: string
   end: string
+  // Días de la semana en que aplica (0 = domingo … 6 = sábado). En un horario que cruza
+  // la medianoche cuenta el día en que empieza.
+  days: number[]
 }
 
 export interface AppSettings {
@@ -55,6 +64,13 @@ export interface AppSettings {
   blockTrackers: boolean
   spellcheck: boolean
   dnd: DndSchedule
+  // Modo concentración: silencio total hasta esta marca de tiempo (ms). 0 = apagado.
+  focusUntil: number
+  // Minutos sin usar tras los que se descarga una red que no necesita estar viva
+  // (sin notificaciones, sin audio, sin mensajes sin leer). 0 = nunca.
+  hibernateAfterMinutes: number
+  // Modo oscuro para las pestañas de navegador (las redes tienen el suyo).
+  browserDarkMode: DarkMode
   activeProfileId: string | null
   sidebarWidth: number
   sidebarCollapsed: boolean
@@ -119,7 +135,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   blockTrackers: true,
   spellcheck: true,
-  dnd: { enabled: false, start: '22:00', end: '08:00' },
+  dnd: { enabled: false, start: '22:00', end: '08:00', days: [0, 1, 2, 3, 4, 5, 6] },
+  focusUntil: 0,
+  hibernateAfterMinutes: 30,
+  browserDarkMode: 'off',
   activeProfileId: null,
   sidebarWidth: 256,
   sidebarCollapsed: false,

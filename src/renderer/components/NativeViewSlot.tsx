@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useStore } from '../state/store'
 import type { CatalogService, ServiceInstance } from '../../shared/types'
 
@@ -7,7 +7,7 @@ interface Props {
   instance: ServiceInstance
   entry: CatalogService
   visible: boolean
-  onUnread: (count: number) => void
+  onUnread: (instanceId: string, count: number) => void
   registerReload: (instanceId: string, reload: () => void) => void
 }
 
@@ -27,7 +27,7 @@ function useAnyOverlayOpen(): boolean {
   )
 }
 
-export default function NativeViewSlot({ profileId, instance, entry, visible, onUnread, registerReload }: Props): JSX.Element {
+function NativeViewSlot({ profileId, instance, entry, visible, onUnread, registerReload }: Props): JSX.Element {
   const placeholderRef = useRef<HTMLDivElement | null>(null)
   const createdRef = useRef(false)
   const overlayOpen = useAnyOverlayOpen()
@@ -58,7 +58,7 @@ export default function NativeViewSlot({ profileId, instance, entry, visible, on
 
   useEffect(() => {
     return window.socialite.onNativeViewUnread((id, count) => {
-      if (id === instance.instanceId) onUnread(count)
+      if (id === instance.instanceId) onUnread(id, count)
     })
   }, [instance.instanceId, onUnread])
 
@@ -95,3 +95,5 @@ export default function NativeViewSlot({ profileId, instance, entry, visible, on
 
   return <div ref={placeholderRef} style={{ position: 'absolute', inset: 0 }} />
 }
+
+export default memo(NativeViewSlot)

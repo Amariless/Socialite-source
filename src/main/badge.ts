@@ -21,6 +21,7 @@ function drawOverlay(count: number): Electron.NativeImage {
 }
 
 export function setUnread(instanceId: string, count: number, win: BrowserWindow | null): void {
+  if ((counts.get(instanceId) ?? 0) === count) return
   if (count > 0) counts.set(instanceId, count)
   else counts.delete(instanceId)
   const total = totalCount()

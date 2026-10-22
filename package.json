@@ -1,6 +1,6 @@
 {
   "name": "socialite",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Socialite — todas tus redes sociales, en una sola app nativa, organizadas por perfiles.",
   "main": "./out/main/index.js",
   "author": "Amariles <179225926+Amariless@users.noreply.github.com>",

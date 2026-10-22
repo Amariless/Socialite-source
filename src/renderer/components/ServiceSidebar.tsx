@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Plus, Search, BellOff, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Plus, Search, Bell, BellOff, PanelLeftClose, PanelLeftOpen, Moon, MoonStar, Pin, PowerOff, Power, Copy, ExternalLink, LogOut, Trash2 } from 'lucide-react'
 import { useStore, useActiveProfile } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
-import type { ServiceInstance } from '../../shared/types'
+import type { CatalogService, DarkMode, ServiceInstance } from '../../shared/types'
 import { ProfileIcon } from '../profileIcons'
 
 const MIN_WIDTH = 200
@@ -15,7 +15,6 @@ export default function ServiceSidebar(): JSX.Element {
   const profile = useActiveProfile()
   const savedWidth = useStore((s) => s.state.settings.sidebarWidth)
   const collapsed = useStore((s) => s.state.settings.sidebarCollapsed)
-  const unread = useStore((s) => s.unread)
   const activeInstanceId = useStore((s) => s.activeInstanceId)
   // Mientras se está viendo el panel de pestañas de navegador, ninguna red debe verse
   // "seleccionada" en la barra lateral — no es la que está en pantalla.
@@ -79,6 +78,17 @@ export default function ServiceSidebar(): JSX.Element {
     await window.socialite.reorderServices(profile.id, ids)
   }
 
+  // Alternativa de teclado al arrastre: Alt+↑ / Alt+↓ sobre una red la mueve en la lista.
+  async function moveBy(instanceId: string, delta: number): Promise<void> {
+    if (!profile) return
+    const ids = services.map((x) => x.instanceId)
+    const from = ids.indexOf(instanceId)
+    const to = from + delta
+    if (from < 0 || to < 0 || to >= ids.length) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    await window.socialite.reorderServices(profile.id, ids)
+  }
+
   function openMenuFor(e: React.MouseEvent, instance: ServiceInstance): void {
     e.preventDefault()
     setMenu({ x: e.clientX, y: e.clientY, instance })
@@ -86,21 +96,53 @@ export default function ServiceSidebar(): JSX.Element {
 
   function menuItems(instance: ServiceInstance): ContextMenuItem[] {
     const entry = getCatalogEntry(instance.catalogId)
+    const dark = instance.darkMode ?? 'off'
+    const setDark = (darkMode: DarkMode): Promise<unknown> => window.socialite.updateService(profile.id, instance.instanceId, { darkMode })
     return [
       {
         label: instance.notificationsEnabled ? 'Silenciar notificaciones' : 'Activar notificaciones',
+        icon: instance.notificationsEnabled ? BellOff : Bell,
         onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { notificationsEnabled: !instance.notificationsEnabled })
       },
       {
+        label: 'Modo oscuro (si el sitio lo tiene)',
+        icon: Moon,
+        checked: dark === 'auto',
+        separatorBefore: true,
+        onClick: () => setDark(dark === 'auto' ? 'off' : 'auto')
+      },
+      {
+        label: 'Forzar modo oscuro (invertir colores)',
+        icon: MoonStar,
+        checked: dark === 'force',
+        onClick: () => setDark(dark === 'force' ? 'off' : 'force')
+      },
+      {
+        label: instance.keepAlive ? 'Permitir hibernar si no se usa' : 'Mantener siempre activa',
+        icon: instance.keepAlive ? PowerOff : Pin,
+        checked: !!instance.keepAlive,
+        onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { keepAlive: !instance.keepAlive })
+      },
+      {
         label: 'Duplicar en pestaña de navegador',
+        icon: Copy,
+        separatorBefore: true,
         onClick: () => entry && openNewBrowserTab(entry.url)
       },
       {
         label: 'Abrir en el navegador del sistema',
+        icon: ExternalLink,
         onClick: () => entry && window.socialite.openExternal(entry.url)
       },
       {
+        label: 'Descargar de memoria',
+        icon: Power,
+        separatorBefore: true,
+        onClick: () => closeService(instance.instanceId)
+      },
+      {
         label: 'Cerrar sesión / borrar datos',
+        icon: LogOut,
         onClick: async () => {
           if (!entry) return
           const ok = await confirmAction({
@@ -114,6 +156,7 @@ export default function ServiceSidebar(): JSX.Element {
       },
       {
         label: 'Quitar de este perfil',
+        icon: Trash2,
         danger: true,
         onClick: () => {
           if (activeInstanceId === instance.instanceId) setActiveInstance(null)
@@ -155,43 +198,21 @@ export default function ServiceSidebar(): JSX.Element {
         {services.map((instance) => {
           const entry = getCatalogEntry(instance.catalogId)
           if (!entry) return null
-          const count = unread[instance.instanceId] ?? 0
           const isSelected = !isBrowserView && instance.instanceId === activeInstanceId
           return (
-            <button
+            <ServiceItem
               key={instance.instanceId}
-              draggable
+              instance={instance}
+              entry={entry}
+              collapsed={collapsed}
+              selected={isSelected}
+              onSelect={() => setActiveInstance(instance.instanceId)}
+              onClose={() => closeService(instance.instanceId)}
+              onMenu={(e) => openMenuFor(e, instance)}
               onDragStart={() => setDragId(instance.instanceId)}
-              onDragOver={(e) => e.preventDefault()}
               onDrop={() => dragId && reorder(dragId, instance.instanceId)}
-              className={`service-item${isSelected ? ' active' : ''}`}
-              title={collapsed ? instance.customName || entry.name : undefined}
-              aria-label={`${instance.customName || entry.name}${count > 0 ? `, ${count} sin leer` : ''}`}
-              aria-pressed={isSelected}
-              onClick={() => setActiveInstance(instance.instanceId)}
-              // Clic con la rueda del ratón mata el proceso de esa red (se descarga de
-              // memoria), sin necesidad de abrir el menú contextual. Frenamos el botón
-              // central también en mousedown para que Chromium no entre en modo
-              // autodesplazamiento antes de que llegue el auxclick.
-              onMouseDown={(e) => {
-                if (e.button === 1) e.preventDefault()
-              }}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault()
-                  closeService(instance.instanceId)
-                }
-              }}
-              onContextMenu={(e) => openMenuFor(e, instance)}
-            >
-              <span style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>
-                <ServiceIcon service={entry} />
-                {collapsed && count > 0 && <span className="service-badge-dot">{count > 9 ? '9+' : count}</span>}
-              </span>
-              <span className="service-name sb-label">{instance.customName || entry.name}</span>
-              {!instance.notificationsEnabled && <BellOff size={13} className="sb-label" style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />}
-              {count > 0 && <span className="service-badge sb-label">{count > 99 ? '99+' : count}</span>}
-            </button>
+              onMove={(delta) => moveBy(instance.instanceId, delta)}
+            />
           )
         })}
       </div>
@@ -216,5 +237,75 @@ export default function ServiceSidebar(): JSX.Element {
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.instance)} onClose={() => setMenu(null)} />}
     </div>
+  )
+}
+
+function ServiceItem({
+  instance,
+  entry,
+  collapsed,
+  selected,
+  onSelect,
+  onClose,
+  onMenu,
+  onDragStart,
+  onDrop,
+  onMove
+}: {
+  instance: ServiceInstance
+  entry: CatalogService
+  collapsed: boolean
+  selected: boolean
+  onSelect: () => void
+  onClose: () => void
+  onMenu: (e: React.MouseEvent) => void
+  onDragStart: () => void
+  onDrop: () => void
+  onMove: (delta: number) => void
+}): JSX.Element {
+  // Cada fila escucha solo SU contador: un mensaje nuevo en una red ya no vuelve a
+  // renderizar toda la barra lateral.
+  const count = useStore((s) => s.unread[instance.instanceId] ?? 0)
+  const name = instance.customName || entry.name
+  return (
+    <button
+      draggable
+      onDragStart={onDragStart}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={onDrop}
+      className={`service-item${selected ? ' active' : ''}`}
+      title={collapsed ? name : undefined}
+      aria-label={`${name}${count > 0 ? `, ${count} sin leer` : ''}`}
+      aria-current={selected ? 'page' : undefined}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault()
+          onMove(e.key === 'ArrowUp' ? -1 : 1)
+        }
+      }}
+      // Clic con la rueda del ratón mata el proceso de esa red (se descarga de
+      // memoria), sin necesidad de abrir el menú contextual. Frenamos el botón
+      // central también en mousedown para que Chromium no entre en modo
+      // autodesplazamiento antes de que llegue el auxclick.
+      onMouseDown={(e) => {
+        if (e.button === 1) e.preventDefault()
+      }}
+      onAuxClick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault()
+          onClose()
+        }
+      }}
+      onContextMenu={onMenu}
+    >
+      <span style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>
+        <ServiceIcon service={entry} />
+        {collapsed && count > 0 && <span className="service-badge-dot">{count > 9 ? '9+' : count}</span>}
+      </span>
+      <span className="service-name sb-label">{name}</span>
+      {!instance.notificationsEnabled && <BellOff size={13} className="sb-label" style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />}
+      {count > 0 && <span className="service-badge sb-label" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
+    </button>
   )
 }
