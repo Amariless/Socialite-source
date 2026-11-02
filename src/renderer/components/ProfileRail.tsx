@@ -5,8 +5,10 @@ import type { Profile } from '../../shared/types'
 import ProfileModal from './ProfileModal'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import { ProfileIcon } from '../profileIcons'
+import { useT, profileLabel } from '../lib/i18n'
 
 export default function ProfileRail(): JSX.Element {
+  const t = useT()
   const profiles = useStore((s) => s.state.profiles)
   const activeProfileId = useStore((s) => s.state.settings.activeProfileId)
   const unread = useStore((s) => s.unread)
@@ -39,18 +41,18 @@ export default function ProfileRail(): JSX.Element {
 
   function menuItems(p: Profile): ContextMenuItem[] {
     return [
-      { label: 'Cambiar nombre / icono…', icon: Pencil, onClick: () => setEditing(p) },
+      { label: t('rail.edit'), icon: Pencil, onClick: () => setEditing(p) },
       {
-        label: 'Eliminar perfil',
+        label: t('rail.delete'),
         icon: Trash2,
         separatorBefore: true,
         danger: true,
         disabled: profiles.length <= 1,
         onClick: async () => {
           const ok = await confirmAction({
-            title: `¿Eliminar el perfil "${p.name}"?`,
-            message: 'Se borrarán el perfil y todas sus redes conectadas, con sus sesiones iniciadas. Esta acción no se puede deshacer.',
-            confirmLabel: 'Eliminar perfil',
+            title: t('rail.deleteTitle', { name: profileLabel(p, t) }),
+            message: t('rail.deleteMsg'),
+            confirmLabel: t('rail.delete'),
             danger: true
           })
           if (ok) window.socialite.deleteProfile(p.id)
@@ -72,8 +74,8 @@ export default function ProfileRail(): JSX.Element {
               background: active ? `${p.color}2e` : `${p.color}1a`,
               borderColor: active ? p.color : 'transparent'
             }}
-            title={p.name}
-            aria-label={`Perfil ${p.name}${count > 0 ? `, ${count} sin leer` : ''}`}
+            title={profileLabel(p, t)}
+            aria-label={count > 0 ? t('rail.profileUnreadAria', { name: profileLabel(p, t), count }) : t('rail.profileAria', { name: profileLabel(p, t) })}
             aria-pressed={active}
             onClick={() => selectProfile(p)}
             onDoubleClick={() => setEditing(p)}
@@ -88,13 +90,13 @@ export default function ProfileRail(): JSX.Element {
         )
       })}
 
-      <button className="rail-btn" title="Nuevo perfil" aria-label="Nuevo perfil" onClick={() => setEditing('new')}>
+      <button className="rail-btn" title={t('rail.newProfile')} aria-label={t('rail.newProfile')} onClick={() => setEditing('new')}>
         <Plus size={18} />
       </button>
 
       <div className="rail-spacer" />
 
-      <button className="rail-btn" title="Ajustes" aria-label="Ajustes" onClick={() => openSettings(true)}>
+      <button className="rail-btn" title={t('rail.settings')} aria-label={t('rail.settings')} onClick={() => openSettings(true)}>
         <Settings size={18} />
       </button>
 

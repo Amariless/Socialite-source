@@ -1,3 +1,5 @@
+import type { LangSetting } from './i18n'
+
 export type NotifSupport = 'good' | 'partial' | 'none'
 
 export interface CatalogService {
@@ -35,6 +37,9 @@ export interface ServiceInstance {
 export interface Profile {
   id: string
   name: string
+  // El perfil lleva el nombre por defecto ("Personal") y nadie lo cambió: se muestra
+  // traducido al idioma de la interfaz en vez del texto guardado.
+  defaultName?: boolean
   icon: string
   color: string
   services: ServiceInstance[]
@@ -51,6 +56,10 @@ export interface DndSchedule {
 
 export interface AppSettings {
   theme: 'system' | 'light' | 'dark'
+  // Idioma de la interfaz ('auto' = el del sistema).
+  language: LangSetting
+  // Al arrancar se vacía la caché de cada red que pase de este tamaño (MB). 0 = sin límite.
+  cacheLimitMB: number
   startAtLogin: boolean
   minimizeToTray: boolean
   closeToTray: boolean
@@ -126,6 +135,8 @@ export interface UnreadUpdatePayload {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
+  language: 'auto',
+  cacheLimitMB: 500,
   startAtLogin: false,
   minimizeToTray: true,
   closeToTray: true,
@@ -160,3 +171,13 @@ export type UpdateStatus =
   | { state: 'downloading'; version: string; percent: number }
   | { state: 'downloaded'; version: string }
   | { state: 'error'; message: string }
+
+// Espacio en disco de los datos de Chromium de Socialite (ver main/storage.ts), en bytes.
+export interface StorageUsage {
+  cache: number
+  codeCache: number
+  offline: number
+  // Cookies, almacenamiento local, bases de datos: lo que mantiene tus sesiones.
+  sessions: number
+  total: number
+}

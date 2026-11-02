@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Plus, Search, Bell, BellOff, PanelLeftClose, PanelLeftOpen, Moon, MoonStar, Pin, PowerOff, Power, Copy, ExternalLink, LogOut, Trash2 } from 'lucide-react'
+import { Plus, Search, Bell, BellOff, PanelLeftClose, PanelLeftOpen, Eraser, Moon, MoonStar, Pin, PowerOff, Power, Copy, ExternalLink, LogOut, Trash2 } from 'lucide-react'
 import { useStore, useActiveProfile } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import type { CatalogService, DarkMode, ServiceInstance } from '../../shared/types'
 import { ProfileIcon } from '../profileIcons'
+import { useT, profileLabel } from '../lib/i18n'
 
 const MIN_WIDTH = 200
 const MAX_WIDTH = 440
 const COLLAPSED_WIDTH = 60
 
 export default function ServiceSidebar(): JSX.Element {
+  const t = useT()
   const profile = useActiveProfile()
   const savedWidth = useStore((s) => s.state.settings.sidebarWidth)
   const collapsed = useStore((s) => s.state.settings.sidebarCollapsed)
@@ -100,62 +102,67 @@ export default function ServiceSidebar(): JSX.Element {
     const setDark = (darkMode: DarkMode): Promise<unknown> => window.socialite.updateService(profile.id, instance.instanceId, { darkMode })
     return [
       {
-        label: instance.notificationsEnabled ? 'Silenciar notificaciones' : 'Activar notificaciones',
+        label: instance.notificationsEnabled ? t('sb.mute') : t('sb.unmute'),
         icon: instance.notificationsEnabled ? BellOff : Bell,
         onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { notificationsEnabled: !instance.notificationsEnabled })
       },
       {
-        label: 'Modo oscuro (si el sitio lo tiene)',
+        label: t('sb.darkAuto'),
         icon: Moon,
         checked: dark === 'auto',
         separatorBefore: true,
         onClick: () => setDark(dark === 'auto' ? 'off' : 'auto')
       },
       {
-        label: 'Forzar modo oscuro (invertir colores)',
+        label: t('sb.darkForce'),
         icon: MoonStar,
         checked: dark === 'force',
         onClick: () => setDark(dark === 'force' ? 'off' : 'force')
       },
       {
-        label: instance.keepAlive ? 'Dejar de mantener siempre activa' : 'Mantener siempre activa (cargar al abrir)',
+        label: instance.keepAlive ? t('sb.keepOff') : t('sb.keepOn'),
         icon: instance.keepAlive ? PowerOff : Pin,
         checked: !!instance.keepAlive,
         onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { keepAlive: !instance.keepAlive })
       },
       {
-        label: 'Duplicar en pestaña de navegador',
+        label: t('sb.duplicate'),
         icon: Copy,
         separatorBefore: true,
         onClick: () => entry && openNewBrowserTab(entry.url)
       },
       {
-        label: 'Abrir en el navegador del sistema',
+        label: t('sb.openSystem'),
         icon: ExternalLink,
         onClick: () => entry && window.socialite.openExternal(entry.url)
       },
       {
-        label: 'Descargar de memoria',
+        label: t('sb.unload'),
         icon: Power,
         separatorBefore: true,
         onClick: () => closeService(instance.instanceId)
       },
       {
-        label: 'Cerrar sesión / borrar datos',
+        label: t('sb.clearCache'),
+        icon: Eraser,
+        onClick: () => window.socialite.clearCache({ profileId: profile.id, instanceId: instance.instanceId })
+      },
+      {
+        label: t('sb.logout'),
         icon: LogOut,
         onClick: async () => {
           if (!entry) return
           const ok = await confirmAction({
-            title: `¿Cerrar sesión en ${entry.name}?`,
-            message: 'Se borrarán los datos de sesión de esta red en este perfil. Tendrás que iniciar sesión de nuevo.',
-            confirmLabel: 'Borrar datos',
+            title: t('sb.logoutTitle', { name: entry.name }),
+            message: t('sb.logoutMsg'),
+            confirmLabel: t('sb.logoutConfirm'),
             danger: true
           })
           if (ok) window.socialite.clearServiceData(profile.id, instance.instanceId, entry.url)
         }
       },
       {
-        label: 'Quitar de este perfil',
+        label: t('sb.remove'),
         icon: Trash2,
         danger: true,
         onClick: () => {
@@ -175,12 +182,12 @@ export default function ServiceSidebar(): JSX.Element {
       <div className="sidebar-header">
         <div className="sidebar-profile-name">
           <ProfileIcon name={profile.icon} size={17} color={profile.color} />
-          <span>{profile.name}</span>
+          <span>{profileLabel(profile, t)}</span>
         </div>
         <button
           className="toolbar-icon-btn sidebar-collapse-btn"
-          title={collapsed ? 'Expandir panel' : 'Colapsar panel'}
-          aria-label={collapsed ? 'Expandir panel' : 'Colapsar panel'}
+          title={collapsed ? t('sb.expand') : t('sb.collapse')}
+          aria-label={collapsed ? t('sb.expand') : t('sb.collapse')}
           aria-pressed={collapsed}
           onClick={toggleCollapsed}
         >
@@ -188,9 +195,9 @@ export default function ServiceSidebar(): JSX.Element {
         </button>
       </div>
 
-      <button className="sidebar-search" title="Buscar" aria-label="Buscar" onClick={() => openCommandPalette(true)}>
+      <button className="sidebar-search" title={t('sb.search')} aria-label={t('sb.search')} onClick={() => openCommandPalette(true)}>
         <Search size={14} style={{ flexShrink: 0 }} />
-        <span className="sb-label">Buscar</span>
+        <span className="sb-label">{t('sb.search')}</span>
         <kbd className="sb-label">Ctrl K</kbd>
       </button>
 
@@ -218,9 +225,9 @@ export default function ServiceSidebar(): JSX.Element {
       </div>
 
       <div className="sidebar-footer">
-        <button className="btn-add-service" title="Añadir red social" aria-label="Añadir red social" onClick={() => openAddService(true)}>
+        <button className="btn-add-service" title={t('sb.add')} aria-label={t('sb.add')} onClick={() => openAddService(true)}>
           <Plus size={15} style={{ flexShrink: 0 }} />
-          <span className="sb-label">Añadir red social</span>
+          <span className="sb-label">{t('sb.add')}</span>
         </button>
       </div>
 
@@ -265,6 +272,7 @@ function ServiceItem({
 }): JSX.Element {
   // Cada fila escucha solo SU contador: un mensaje nuevo en una red ya no vuelve a
   // renderizar toda la barra lateral.
+  const t = useT()
   const count = useStore((s) => s.unread[instance.instanceId] ?? 0)
   const name = instance.customName || entry.name
   return (
@@ -275,7 +283,7 @@ function ServiceItem({
       onDrop={onDrop}
       className={`service-item${selected ? ' active' : ''}`}
       title={collapsed ? name : undefined}
-      aria-label={`${name}${count > 0 ? `, ${count} sin leer` : ''}`}
+      aria-label={count > 0 ? t('sb.unreadAria', { name, count }) : name}
       aria-current={selected ? 'page' : undefined}
       onClick={onSelect}
       onKeyDown={(e) => {

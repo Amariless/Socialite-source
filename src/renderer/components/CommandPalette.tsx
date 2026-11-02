@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
+import { useT, profileLabel } from '../lib/i18n'
 
 interface Result {
   profileId: string
@@ -11,6 +12,7 @@ interface Result {
 }
 
 export default function CommandPalette({ onClose }: { onClose: () => void }): JSX.Element {
+  const t = useT()
   const state = useStore((s) => s.state)
   const setActiveInstance = useStore((s) => s.setActiveInstance)
   const [query, setQuery] = useState('')
@@ -24,13 +26,14 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
         const entry = getCatalogEntry(s.catalogId)
         if (!entry) continue
         const label = s.customName || entry.name
-        if (!q || label.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) {
-          all.push({ profileId: p.id, instanceId: s.instanceId, label, profileLabel: p.name })
+        if (!q || label.toLowerCase().includes(q) || profileLabel(p, t).toLowerCase().includes(q)) {
+          all.push({ profileId: p.id, instanceId: s.instanceId, label, profileLabel: profileLabel(p, t) })
         }
       }
     }
     return all.slice(0, 20)
-  }, [query, state.profiles])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, state.profiles, t])
 
   useEffect(() => setSelected(0), [query])
 
@@ -58,21 +61,21 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
 
   return (
     <div className="modal-overlay" style={{ alignItems: 'flex-start', paddingTop: '14vh' }} onMouseDown={onClose}>
-      <div className="command-palette" role="dialog" aria-modal="true" aria-label="Buscar o saltar a una red" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="command-palette" role="dialog" aria-modal="true" aria-label={t('cmd.label')} onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
           className="command-input"
-          aria-label="Buscar o saltar a una red"
+          aria-label={t('cmd.label')}
           role="combobox"
           aria-expanded="true"
           aria-controls="command-listbox"
           aria-activedescendant={results[selected] ? `command-opt-${results[selected].instanceId}` : undefined}
-          placeholder="Saltar a una red social o perfil…"
+          placeholder={t('cmd.placeholder')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <div className="command-results" id="command-listbox" role="listbox" aria-label="Resultados">
+        <div className="command-results" id="command-listbox" role="listbox" aria-label={t('cmd.results')}>
           {results.map((r, i) => {
             const instance = state.profiles.find((p) => p.id === r.profileId)?.services.find((s) => s.instanceId === r.instanceId)
             const entry = instance ? getCatalogEntry(instance.catalogId) : null
@@ -84,7 +87,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
               </button>
             )
           })}
-          {results.length === 0 && <div style={{ padding: 16, color: 'var(--text-tertiary)', fontSize: 13 }}>Sin resultados.</div>}
+          {results.length === 0 && <div style={{ padding: 16, color: 'var(--text-tertiary)', fontSize: 13 }}>{t('cmd.none')}</div>}
         </div>
       </div>
     </div>

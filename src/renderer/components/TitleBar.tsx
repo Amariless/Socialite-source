@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Minus, Square, Copy, X } from 'lucide-react'
 import appIcon from '../../../build/icon-256.png'
+import { useT } from '../lib/i18n'
 
 export default function TitleBar(): JSX.Element {
+  const t = useT()
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
@@ -16,18 +18,18 @@ export default function TitleBar(): JSX.Element {
       <span className="titlebar-title">Socialite</span>
       <div className="titlebar-drag-spacer" />
       <div className="titlebar-controls">
-        <button className="titlebar-btn" title="Minimizar" aria-label="Minimizar" onClick={() => window.socialite.minimize()}>
+        <button className="titlebar-btn" title={t('titlebar.minimize')} aria-label={t('titlebar.minimize')} onClick={() => window.socialite.minimize()}>
           <Minus size={15} />
         </button>
         <button
           className="titlebar-btn"
-          title={maximized ? 'Restaurar' : 'Maximizar'}
-          aria-label={maximized ? 'Restaurar' : 'Maximizar'}
+          title={maximized ? t('titlebar.restore') : t('titlebar.maximize')}
+          aria-label={maximized ? t('titlebar.restore') : t('titlebar.maximize')}
           onClick={() => window.socialite.toggleMaximize()}
         >
           {maximized ? <Copy size={13} /> : <Square size={13} />}
         </button>
-        <button className="titlebar-btn titlebar-btn-close" title="Cerrar" aria-label="Cerrar ventana" onClick={() => window.socialite.closeWindow()}>
+        <button className="titlebar-btn titlebar-btn-close" title={t('common.close')} aria-label={t('titlebar.close')} onClick={() => window.socialite.closeWindow()}>
           <X size={16} />
         </button>
       </div>

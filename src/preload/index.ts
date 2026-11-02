@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus } from '../shared/types'
+import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus, StorageUsage } from '../shared/types'
 
 const api = {
   getState: (): Promise<AppState> => ipcRenderer.invoke('app:get-state'),
@@ -107,6 +107,9 @@ const api = {
     return () => ipcRenderer.removeListener('update:status', listener)
   },
   getAppVersion: (): Promise<string> => ipcRenderer.invoke('app:get-version'),
+  getStorageUsage: (): Promise<StorageUsage> => ipcRenderer.invoke('storage:usage'),
+  // Sin argumentos vacía la caché de todas las redes; con una red, solo la de esa.
+  clearCache: (target?: { profileId: string; instanceId: string }): Promise<void> => ipcRenderer.invoke('storage:clear', target),
   loginWithExternalBrowser: (profileId: string, url: string) => ipcRenderer.send('service:login-external-browser', profileId, url)
 }
 

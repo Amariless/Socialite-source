@@ -3,6 +3,12 @@ import { Plus, X, ArrowLeft, ArrowRight, RotateCw, Globe, Copy } from 'lucide-re
 import { useStore } from '../state/store'
 import type { BrowserNavHandle } from './BrowserWebview'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
+import { useT } from '../lib/i18n'
+
+// Último token de foco ya atendido. Es de módulo (no de componente) porque esta barra se
+// vuelve a montar al cambiar entre una red y el navegador: sin esto, un token viejo
+// robaría el foco cada vez que se volviera a montar.
+let handledFocusToken = 0
 
 export default function BrowserTabBar({
   activeNav,
@@ -15,6 +21,7 @@ export default function BrowserTabBar({
   // camino de un clic de vuelta a ella.
   compact?: boolean
 }): JSX.Element {
+  const t = useT()
   const tabs = useStore((s) => s.browserTabs)
   const activeId = useStore((s) => s.activeBrowserTabId)
   // La pestaña "seleccionada" solo lo está mientras se ve el panel de navegador; al
@@ -41,10 +48,28 @@ export default function BrowserTabBar({
 
   // El atajo Ctrl+L pide el foco incrementando focusAddressToken — lo escuchamos aquí
   // porque somos quienes tenemos la referencia real al input.
+  const refocusOnLoad = useRef(false)
   useEffect(() => {
-    if (focusAddressToken > 0) addressInputRef.current?.focus()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusAddressToken])
+    if (focusAddressToken <= handledFocusToken) return
+    const input = addressInputRef.current
+    if (!input) return // barra compacta (sin input): el token se atiende al mostrar el navegador
+    handledFocusToken = focusAddressToken
+    input.focus()
+    // Un <webview> recién creado puede quedarse con el foco al terminar de montarse; se
+    // vuelve a poner el cursor en la barra en cuanto acaba de cargar la pestaña en blanco.
+    refocusOnLoad.current = true
+    const timer = setTimeout(() => (refocusOnLoad.current = false), 2000)
+    return () => {
+      clearTimeout(timer)
+      refocusOnLoad.current = false
+    }
+  }, [focusAddressToken, compact])
+
+  useEffect(() => {
+    if (!refocusOnLoad.current || !activeTab || activeTab.loading) return
+    refocusOnLoad.current = false
+    if (!activeTab.url || activeTab.url === 'about:blank') addressInputRef.current?.focus()
+  }, [activeTab?.loading, activeTab?.url])
 
   useEffect(() => {
     setContextMenuOpen(tabMenu !== null)
@@ -53,12 +78,16 @@ export default function BrowserTabBar({
   function submitAddress(): void {
     if (!activeTab) return
     activeNav?.goTo(addressValue)
+    // Como en cualquier navegador: tras buscar, el cursor deja la barra y pasa a la página.
+    refocusOnLoad.current = false
+    addressInputRef.current?.blur()
+    activeNav?.focus()
   }
 
   function tabMenuItems(tabId: string, url: string): ContextMenuItem[] {
     return [
-      { label: 'Duplicar pestaña', icon: Copy, onClick: () => openNewBrowserTab(url) },
-      { label: 'Cerrar pestaña', icon: X, danger: true, separatorBefore: true, onClick: () => closeBrowserTab(tabId) }
+      { label: t('tab.duplicate'), icon: Copy, onClick: () => openNewBrowserTab(url) },
+      { label: t('tab.close'), icon: X, danger: true, separatorBefore: true, onClick: () => closeBrowserTab(tabId) }
     ]
   }
 
@@ -66,14 +95,14 @@ export default function BrowserTabBar({
     <div>
       <div className="browser-tab-strip">
         {tabs.map((tab) => {
-          const tabLabel = tab.loading ? 'Cargando…' : tab.title || 'Nueva pestaña'
+          const tabLabel = tab.loading ? t('tab.loading') : tab.title || t('tab.new')
           return (
             <div
               key={tab.id}
-              className={`browser-tab${inBrowserView && tab.id === activeId ? ' active' : ''}`}
+              className={`browser-tab${inBrowserView && tab.id === activeId ? ' active' : ''}${tab.closing ? ' closing' : ''}${Date.now() - tab.createdAt < 250 ? ' entering' : ''}`}
               role="button"
               tabIndex={0}
-              aria-label={`Pestaña: ${tabLabel}`}
+              aria-label={t('tab.aria', { label: tabLabel })}
               aria-pressed={inBrowserView && tab.id === activeId}
               onClick={() => setActiveBrowserTab(tab.id)}
               onKeyDown={(e) => {
@@ -104,7 +133,7 @@ export default function BrowserTabBar({
               <span className="browser-tab-title">{tabLabel}</span>
               <button
                 className="browser-tab-close"
-                aria-label={`Cerrar pestaña ${tabLabel}`}
+                aria-label={t('tab.closeNamed', { label: tabLabel })}
                 onClick={(e) => {
                   e.stopPropagation()
                   closeBrowserTab(tab.id)
@@ -115,31 +144,31 @@ export default function BrowserTabBar({
             </div>
           )
         })}
-        <button className="browser-tab-new" title="Nueva pestaña" aria-label="Nueva pestaña" onClick={() => openNewBrowserTab()}>
+        <button className="browser-tab-new" title={t('tab.new')} aria-label={t('tab.new')} onClick={() => openNewBrowserTab()}>
           <Plus size={15} />
         </button>
       </div>
 
       {!compact && (
         <div className="browser-address-bar">
-          <button className="toolbar-icon-btn" title="Atrás" aria-label="Atrás" disabled={!activeNav?.canGoBack} onClick={() => activeNav?.back()}>
+          <button className="toolbar-icon-btn" title={t('common.back')} aria-label={t('common.back')} disabled={!activeNav?.canGoBack} onClick={() => activeNav?.back()}>
             <ArrowLeft size={15} />
           </button>
-          <button className="toolbar-icon-btn" title="Adelante" aria-label="Adelante" disabled={!activeNav?.canGoForward} onClick={() => activeNav?.forward()}>
+          <button className="toolbar-icon-btn" title={t('common.forward')} aria-label={t('common.forward')} disabled={!activeNav?.canGoForward} onClick={() => activeNav?.forward()}>
             <ArrowRight size={15} />
           </button>
-          <button className="toolbar-icon-btn" title="Recargar" aria-label="Recargar" onClick={() => activeNav?.reload()}>
+          <button className="toolbar-icon-btn" title={t('common.reload')} aria-label={t('common.reload')} onClick={() => activeNav?.reload()}>
             <RotateCw size={14} />
           </button>
           <input
             ref={addressInputRef}
             className="browser-address-input"
-            aria-label="Buscar con Google o escribir una URL"
+            aria-label={t('tab.address')}
             value={addressValue}
             onChange={(e) => setAddressValue(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && submitAddress()}
             onFocus={(e) => e.target.select()}
-            placeholder="Buscar con Google o escribir una URL"
+            placeholder={t('tab.address')}
           />
         </div>
       )}

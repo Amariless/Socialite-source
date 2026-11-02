@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { X, Download, Check } from 'lucide-react'
 import type { DetectedExtension } from '../../shared/types'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useT } from '../lib/i18n'
 
 export default function DetectExtensionsModal({ onClose, onImported }: { onClose: () => void; onImported: () => void }): JSX.Element {
   useEscapeClose(onClose)
+  const t = useT()
   const [loading, setLoading] = useState(true)
   const [items, setItems] = useState<DetectedExtension[]>([])
   const [importing, setImporting] = useState<Set<string>>(new Set())
@@ -32,17 +34,15 @@ export default function DetectExtensionsModal({ onClose, onImported }: { onClose
     <div className="modal-overlay" onMouseDown={onClose}>
       <div className="modal-card" style={{ width: 560 }} role="dialog" aria-modal="true" aria-labelledby="detect-ext-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 id="detect-ext-title">Extensiones detectadas</h2>
-          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">
+          <h2 id="detect-ext-title">{t('det.title')}</h2>
+          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label={t('common.close')}>
             <X size={16} />
           </button>
         </div>
         <div className="modal-body">
-          {loading && <p className="section-desc">Buscando extensiones instaladas en Chrome, Edge, Brave y Firefox…</p>}
+          {loading && <p className="section-desc">{t('det.scanning')}</p>}
           {!loading && items.length === 0 && (
-            <p className="section-desc">
-              No se encontró ninguna extensión instalada en tus navegadores. Puedes cargar una manualmente desde el botón "Cargar extensión" de la pantalla anterior.
-            </p>
+            <p className="section-desc">{t('det.none')}</p>
           )}
           {Object.entries(grouped).map(([browser, exts]) => (
             <div key={browser} style={{ marginBottom: 18 }}>
@@ -58,14 +58,14 @@ export default function DetectExtensionsModal({ onClose, onImported }: { onClose
                     <div className="ext-name">{ext.name}</div>
                     <div className="ext-sub">v{ext.version}</div>
                   </div>
-                  {ext.sourceBrowser === 'Firefox' && <span className="pill firefox">experimental</span>}
+                  {ext.sourceBrowser === 'Firefox' && <span className="pill firefox">{t('common.experimental')}</span>}
                   {ext.alreadyAdded ? (
                     <span className="btn btn-ghost" style={{ color: 'var(--success)' }}>
-                      <Check size={14} /> Añadida
+                      <Check size={14} /> {t('det.added')}
                     </span>
                   ) : (
                     <button className="btn btn-secondary" disabled={importing.has(ext.id)} onClick={() => importOne(ext)}>
-                      <Download size={14} /> Importar
+                      <Download size={14} /> {t('common.import')}
                     </button>
                   )}
                 </div>
@@ -75,7 +75,7 @@ export default function DetectExtensionsModal({ onClose, onImported }: { onClose
         </div>
         <div className="modal-footer">
           <button className="btn btn-primary" onClick={onClose}>
-            Listo
+            {t('common.done')}
           </button>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, nativeImage } from 'electron'
+import { tr } from './i18n'
 
 // Mantiene el conteo de no leídos por instancia de servicio y actualiza
 // el badge del dock (macOS/Linux) o el overlay del icono en la barra de tareas (Windows).
@@ -31,7 +32,7 @@ export function setUnread(instanceId: string, count: number, win: BrowserWindow 
   }
   if (process.platform === 'win32' && win && !win.isDestroyed()) {
     if (total > 0) {
-      win.setOverlayIcon(drawOverlay(total), `${total} no leídos`)
+      win.setOverlayIcon(drawOverlay(total), tr('badge.unread', { n: total }))
     } else {
       win.setOverlayIcon(null, '')
     }

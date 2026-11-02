@@ -6,6 +6,7 @@ import store from './store'
 import { getSettings } from './settings'
 import { detectInstalledBrowsers } from './browserDetect'
 import { safeHttpUrl } from './urls'
+import { tr } from './i18n'
 
 // Google (y Microsoft) bloquean el inicio de sesión dentro de navegadores embebidos
 // como Electron — es una política antiphishing deliberada, no algo que se arregle
@@ -27,10 +28,7 @@ export function launchAppModeBrowser(profileId: string, rawUrl: string): void {
   if (!url || !store.get('profiles').some((p) => p.id === profileId)) return
   const browserPath = resolveExternalBrowserPath()
   if (!browserPath) {
-    dialog.showErrorBox(
-      'No encontré ningún navegador',
-      'No detecté Chrome, Brave, Edge, Vivaldi, Opera ni Chromium instalados. Instala uno, o elegilo a mano en Ajustes → General.'
-    )
+    dialog.showErrorBox(tr('err.noBrowser.title'), tr('err.noBrowser.detail'))
     return
   }
   const profileDir = join(app.getPath('userData'), 'external-browser-profiles', profileId)

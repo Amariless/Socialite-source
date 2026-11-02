@@ -1,28 +1,33 @@
-import { useEffect, useState } from 'react'
-import { X, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { X, Settings2, Users, BellRing, Puzzle, ShieldCheck, HardDrive, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw } from 'lucide-react'
 import { useStore } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import Switch, { SwitchLabelContext } from './Switch'
 import ProfileModal from './ProfileModal'
 import DetectExtensionsModal from './DetectExtensionsModal'
-import type { DarkMode, DetectedBrowser, InstalledExtension, Profile, UpdateStatus } from '../../shared/types'
+import type { DarkMode, DetectedBrowser, InstalledExtension, Profile, StorageUsage, UpdateStatus } from '../../shared/types'
+import { LANGUAGES, type LangSetting, type TKey } from '../../shared/i18n'
+import { useLang, useT, profileLabel } from '../lib/i18n'
+import { formatBytes } from '../lib/format'
 import { ProfileIcon } from '../profileIcons'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useFocusTrap } from '../hooks/useFocusTrap'
 
-type Tab = 'general' | 'profiles' | 'notifications' | 'extensions' | 'privacy' | 'about'
+type Tab = 'general' | 'profiles' | 'notifications' | 'extensions' | 'privacy' | 'storage' | 'about'
 
-const TABS: { id: Tab; label: string; icon: typeof Settings2 }[] = [
-  { id: 'general', label: 'General', icon: Settings2 },
-  { id: 'profiles', label: 'Perfiles', icon: Users },
-  { id: 'notifications', label: 'Notificaciones', icon: BellRing },
-  { id: 'extensions', label: 'Extensiones', icon: Puzzle },
-  { id: 'privacy', label: 'Privacidad', icon: ShieldCheck },
-  { id: 'about', label: 'Acerca de', icon: Info }
+const TABS: { id: Tab; label: TKey; icon: typeof Settings2 }[] = [
+  { id: 'general', label: 'set.tab.general', icon: Settings2 },
+  { id: 'profiles', label: 'set.tab.profiles', icon: Users },
+  { id: 'notifications', label: 'set.tab.notifications', icon: BellRing },
+  { id: 'extensions', label: 'set.tab.extensions', icon: Puzzle },
+  { id: 'privacy', label: 'set.tab.privacy', icon: ShieldCheck },
+  { id: 'storage', label: 'set.tab.storage', icon: HardDrive },
+  { id: 'about', label: 'set.tab.about', icon: Info }
 ]
 
 export default function SettingsModal({ onClose }: { onClose: () => void }): JSX.Element {
   useEscapeClose(onClose)
+  const t = useT()
   const trapRef = useFocusTrap<HTMLDivElement>()
   const [tab, setTab] = useState<Tab>('general')
 
@@ -30,17 +35,17 @@ export default function SettingsModal({ onClose }: { onClose: () => void }): JSX
     <div className="modal-overlay" onMouseDown={onClose}>
       <div ref={trapRef} className="modal-card" style={{ width: 800 }} role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 id="settings-title">Ajustes</h2>
-          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">
+          <h2 id="settings-title">{t('set.title')}</h2>
+          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label={t('common.close')}>
             <X size={16} />
           </button>
         </div>
         <div className="settings-layout">
           <div className="settings-nav" role="tablist" aria-orientation="vertical">
-            {TABS.map((t) => (
-              <button key={t.id} role="tab" aria-selected={tab === t.id} className={`settings-nav-btn${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)}>
-                <t.icon size={15} />
-                {t.label}
+            {TABS.map((item) => (
+              <button key={item.id} role="tab" aria-selected={tab === item.id} className={`settings-nav-btn${tab === item.id ? ' active' : ''}`} onClick={() => setTab(item.id)}>
+                <item.icon size={15} />
+                {t(item.label)}
               </button>
             ))}
           </div>
@@ -50,6 +55,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }): JSX
             {tab === 'notifications' && <NotificationsTab />}
             {tab === 'extensions' && <ExtensionsTab />}
             {tab === 'privacy' && <PrivacyTab />}
+            {tab === 'storage' && <StorageSection />}
             {tab === 'about' && <AboutTab />}
           </div>
         </div>
@@ -71,6 +77,7 @@ function Row({ label, desc, children }: { label: string; desc?: string; children
 }
 
 function GeneralTab(): JSX.Element {
+  const t = useT()
   const settings = useStore((s) => s.state.settings)
 
   async function update(patch: Partial<typeof settings>): Promise<void> {
@@ -79,64 +86,75 @@ function GeneralTab(): JSX.Element {
 
   return (
     <div>
-      <h3>General</h3>
-      <p className="section-desc">Comportamiento de la aplicación.</p>
+      <h3>{t('set.general.title')}</h3>
+      <p className="section-desc">{t('set.general.desc')}</p>
 
-      <Row label="Tema" desc="Claro, oscuro o seguir el sistema operativo.">
-        <select value={settings.theme} onChange={(e) => update({ theme: e.target.value as typeof settings.theme })}>
-          <option value="system">Sistema</option>
-          <option value="light">Claro</option>
-          <option value="dark">Oscuro</option>
+      <Row label={t('set.language')} desc={t('set.language.desc')}>
+        <select aria-label={t('set.language')} value={settings.language ?? 'auto'} onChange={(e) => update({ language: e.target.value as LangSetting })}>
+          <option value="auto">{t('set.language.auto')}</option>
+          {LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.label}
+            </option>
+          ))}
         </select>
       </Row>
 
-      <Row label="Iniciar con el sistema" desc="Abre Socialite automáticamente al encender el equipo (minimizado).">
+      <Row label={t('set.theme')} desc={t('set.theme.desc')}>
+        <select value={settings.theme} onChange={(e) => update({ theme: e.target.value as typeof settings.theme })}>
+          <option value="system">{t('set.theme.system')}</option>
+          <option value="light">{t('set.theme.light')}</option>
+          <option value="dark">{t('set.theme.dark')}</option>
+        </select>
+      </Row>
+
+      <Row label={t('set.startAtLogin')} desc={t('set.startAtLogin.desc')}>
         <Switch on={settings.startAtLogin} onChange={(v) => update({ startAtLogin: v })} />
       </Row>
 
-      <Row label="Hibernar redes sin usar" desc="Descarga de memoria las redes silenciadas (o sin notificaciones) que llevan este tiempo sin abrirse. Nunca afecta a redes con avisos activados, mensajes sin leer o sonido. Clic derecho en una red → 'Mantener siempre activa' para excluirla.">
+      <Row label={t('set.hibernate')} desc={t('set.hibernate.desc')}>
         <select
           className="text-input"
-          aria-label="Hibernar redes sin usar"
+          aria-label={t('set.hibernate')}
           value={settings.hibernateAfterMinutes ?? 30}
           onChange={(e) => update({ hibernateAfterMinutes: Number(e.target.value) })}
         >
-          <option value={0}>Nunca</option>
-          <option value={15}>Tras 15 min</option>
-          <option value={30}>Tras 30 min</option>
-          <option value={60}>Tras 1 hora</option>
-          <option value={120}>Tras 2 horas</option>
+          <option value={0}>{t('common.never')}</option>
+          <option value={15}>{t('set.hibernate.after', { n: 15 })}</option>
+          <option value={30}>{t('set.hibernate.after', { n: 30 })}</option>
+          <option value={60}>{t('set.hibernate.1h')}</option>
+          <option value={120}>{t('set.hibernate.2h')}</option>
         </select>
       </Row>
 
-      <Row label="Modo oscuro en el navegador" desc="Para las pestañas de navegador de arriba. 'Si el sitio lo tiene' usa el tema oscuro propio de cada web; 'Forzar' invierte los colores de cualquier página. Cada red social tiene el suyo (clic derecho sobre ella).">
+      <Row label={t('set.browserDark')} desc={t('set.browserDark.desc')}>
         <select
           className="text-input"
-          aria-label="Modo oscuro en el navegador"
+          aria-label={t('set.browserDark')}
           value={settings.browserDarkMode ?? 'off'}
           onChange={(e) => update({ browserDarkMode: e.target.value as DarkMode })}
         >
-          <option value="off">Desactivado</option>
-          <option value="auto">Si el sitio lo tiene</option>
-          <option value="force">Forzar (invertir colores)</option>
+          <option value="off">{t('set.dark.off')}</option>
+          <option value="auto">{t('set.dark.auto')}</option>
+          <option value="force">{t('set.dark.force')}</option>
         </select>
       </Row>
 
-      <Row label="Cerrar a la bandeja" desc="El botón de cerrar mantiene Socialite corriendo en segundo plano para no perder notificaciones.">
+      <Row label={t('set.closeToTray')} desc={t('set.closeToTray.desc')}>
         <Switch on={settings.closeToTray} onChange={(v) => update({ closeToTray: v })} />
       </Row>
 
-      <Row label="Corrector ortográfico" desc="Subrayar errores al escribir dentro de las redes sociales. Requiere reiniciar la app.">
+      <Row label={t('set.spellcheck')} desc={t('set.spellcheck.desc')}>
         <Switch on={settings.spellcheck} onChange={(v) => update({ spellcheck: v })} />
       </Row>
 
-      <Row label="Copia de seguridad" desc="Exporta o importa tus perfiles, redes y ajustes como un archivo .json.">
+      <Row label={t('set.backup')} desc={t('set.backup.desc')}>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-secondary" onClick={() => window.socialite.exportConfig()}>
-            <Upload size={14} /> Exportar
+            <Upload size={14} /> {t('common.export')}
           </button>
           <button className="btn btn-secondary" onClick={() => window.socialite.importConfig()}>
-            <Download size={14} /> Importar
+            <Download size={14} /> {t('common.import')}
           </button>
         </div>
       </Row>
@@ -147,6 +165,7 @@ function GeneralTab(): JSX.Element {
 }
 
 function ExternalBrowserRow(): JSX.Element {
+  const t = useT()
   const externalBrowserPath = useStore((s) => s.state.settings.externalBrowserPath)
   const [detected, setDetected] = useState<DetectedBrowser[]>([])
 
@@ -163,8 +182,8 @@ function ExternalBrowserRow(): JSX.Element {
 
   return (
     <Row
-      label="Navegador para iniciar sesión"
-      desc="Google y Microsoft bloquean el login dentro de Socialite (es un navegador embebido). Para eso, algunas redes lo abren en una ventana dedicada de un navegador de verdad, con su propio perfil por cada uno de tus perfiles de Socialite."
+      label={t('set.loginBrowser')}
+      desc={t('set.loginBrowser.desc')}
     >
       <select
         value={isCustom ? '__custom__' : externalBrowserPath}
@@ -173,26 +192,27 @@ function ExternalBrowserRow(): JSX.Element {
           else window.socialite.updateSettings({ externalBrowserPath: e.target.value })
         }}
       >
-        <option value="">Detectar automáticamente{detected[0] ? ` (${detected[0].name})` : ''}</option>
+        <option value="">{t('set.loginBrowser.auto')}{detected[0] ? ` (${detected[0].name})` : ''}</option>
         {detected.map((b) => (
           <option key={b.path} value={b.path}>
             {b.name}
           </option>
         ))}
-        <option value="__custom__">Elegir manualmente…{isCustom ? ` (${externalBrowserPath})` : ''}</option>
+        <option value="__custom__">{t('set.loginBrowser.custom')}{isCustom ? ` (${externalBrowserPath})` : ''}</option>
       </select>
     </Row>
   )
 }
 
 function ProfilesTab(): JSX.Element {
+  const t = useT()
   const profiles = useStore((s) => s.state.profiles)
   const [editing, setEditing] = useState<Profile | 'new' | null>(null)
 
   return (
     <div>
-      <h3>Perfiles</h3>
-      <p className="section-desc">Agrupa tus redes por contexto: personal, trabajo, proyectos… cada uno con sesiones totalmente separadas.</p>
+      <h3>{t('set.profiles.title')}</h3>
+      <p className="section-desc">{t('set.profiles.desc')}</p>
 
       {profiles.map((p) => (
         <div className="ext-row" key={p.id}>
@@ -200,17 +220,17 @@ function ProfilesTab(): JSX.Element {
             <ProfileIcon name={p.icon} size={16} color={p.color} />
           </div>
           <div className="ext-meta">
-            <div className="ext-name">{p.name}</div>
-            <div className="ext-sub">{p.services.length} red{p.services.length === 1 ? '' : 'es'} conectada{p.services.length === 1 ? '' : 's'}</div>
+            <div className="ext-name">{profileLabel(p, t)}</div>
+            <div className="ext-sub">{p.services.length === 1 ? t('set.profiles.networks1') : t('set.profiles.networks', { n: p.services.length })}</div>
           </div>
           <button className="btn btn-ghost" onClick={() => setEditing(p)}>
-            Editar
+            {t('common.edit')}
           </button>
         </div>
       ))}
 
       <button className="btn-add-service" style={{ marginTop: 12 }} onClick={() => setEditing('new')}>
-        <Plus size={15} /> Nuevo perfil
+        <Plus size={15} /> {t('set.profiles.new')}
       </button>
 
       {editing && <ProfileModal profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
@@ -219,6 +239,7 @@ function ProfilesTab(): JSX.Element {
 }
 
 function FocusModeRow({ focusUntil }: { focusUntil: number }): JSX.Element {
+  const t = useT()
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 15_000)
@@ -229,18 +250,18 @@ function FocusModeRow({ focusUntil }: { focusUntil: number }): JSX.Element {
   const start = (minutes: number): Promise<unknown> => window.socialite.updateSettings({ focusUntil: Date.now() + minutes * 60_000 })
   return (
     <Row
-      label="Modo concentración"
-      desc={active ? `Todas las notificaciones en silencio. Quedan ${Math.ceil(left / 60_000)} min.` : 'Silencia todas las notificaciones durante un rato, sin tocar tu horario.'}
+      label={t('set.notif.focus')}
+      desc={active ? t('set.notif.focus.active', { n: Math.ceil(left / 60_000) }) : t('set.notif.focus.idle')}
     >
       <div style={{ display: 'flex', gap: 6 }}>
         {active ? (
           <button className="btn btn-secondary" onClick={() => window.socialite.updateSettings({ focusUntil: 0 })}>
-            Desactivar
+            {t('set.notif.focus.stop')}
           </button>
         ) : (
           [25, 50, 120].map((m) => (
             <button key={m} className="btn btn-secondary" onClick={() => start(m)}>
-              {m >= 60 ? `${m / 60} h` : `${m} min`}
+              {m >= 60 ? t('set.notif.focus.hours', { n: m / 60 }) : t('set.notif.focus.minutes', { n: m })}
             </button>
           ))
         )}
@@ -250,6 +271,8 @@ function FocusModeRow({ focusUntil }: { focusUntil: number }): JSX.Element {
 }
 
 function NotificationsTab(): JSX.Element {
+  const t = useT()
+  const lang = useLang()
   const state = useStore((s) => s.state)
   const settings = state.settings
 
@@ -263,26 +286,23 @@ function NotificationsTab(): JSX.Element {
 
   return (
     <div>
-      <h3>Notificaciones</h3>
-      <p className="section-desc">Controla qué redes pueden avisarte y cuándo.</p>
+      <h3>{t('set.notif.title')}</h3>
+      <p className="section-desc">{t('set.notif.desc')}</p>
 
-      <Row label="Notificaciones activadas" desc="Interruptor maestro: si está apagado, ninguna red mostrará notificaciones.">
+      <Row label={t('set.notif.master')} desc={t('set.notif.master.desc')}>
         <Switch on={settings.globalNotifications} onChange={(v) => update({ globalNotifications: v })} />
       </Row>
 
-      <Row
-        label="Traer la app al frente con una notificación"
-        desc="Al pulsar una notificación, Socialite salta al primer plano y abre esa red. Apagado: nunca se pone por delante de otra app (juegos, por ejemplo) y el salto se aplica cuando tú la abras."
-      >
+      <Row label={t('set.notif.focusClick')} desc={t('set.notif.focusClick.desc')}>
         <Switch on={settings.focusOnNotificationClick} onChange={(v) => update({ focusOnNotificationClick: v })} />
       </Row>
 
-      <Row label="No molestar" desc="Silencia todas las notificaciones durante un horario fijo.">
+      <Row label={t('set.notif.dnd')} desc={t('set.notif.dnd.desc')}>
         <Switch on={settings.dnd.enabled} onChange={(v) => updateDnd({ enabled: v })} />
       </Row>
 
       {settings.dnd.enabled && (
-        <Row label="Horario" desc="De inicio a fin, puede cruzar la medianoche.">
+        <Row label={t('set.notif.schedule')} desc={t('set.notif.schedule.desc')}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input className="text-input" type="time" value={settings.dnd.start} onChange={(e) => updateDnd({ start: e.target.value })} />
             <span style={{ color: 'var(--text-tertiary)' }}>–</span>
@@ -292,19 +312,22 @@ function NotificationsTab(): JSX.Element {
       )}
 
       {settings.dnd.enabled && (
-        <Row label="Días" desc="Los días de la semana en que aplica el horario.">
-          <div style={{ display: 'flex', gap: 4 }} role="group" aria-label="Días del horario">
-            {['D', 'L', 'M', 'X', 'J', 'V', 'S'].map((d, i) => {
+        <Row label={t('set.notif.days')} desc={t('set.notif.days.desc')}>
+          <div style={{ display: 'flex', gap: 4 }} role="group" aria-label={t('set.notif.daysGroup')}>
+            {[0, 1, 2, 3, 4, 5, 6].map((i) => {
+              // 2023-01-01 fue domingo (= día 0): los nombres salen del idioma activo.
+              const day = new Date(2023, 0, 1 + i)
+              const initial = day.toLocaleDateString(lang, { weekday: 'narrow' })
               const on = (settings.dnd.days ?? []).includes(i)
               return (
                 <button
                   key={i}
                   className={`day-chip${on ? ' on' : ''}`}
                   aria-pressed={on}
-                  aria-label={['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][i]}
+                  aria-label={day.toLocaleDateString(lang, { weekday: 'long' })}
                   onClick={() => updateDnd({ days: on ? settings.dnd.days.filter((x) => x !== i) : [...settings.dnd.days, i].sort() })}
                 >
-                  {d}
+                  {initial}
                 </button>
               )
             })}
@@ -315,15 +338,15 @@ function NotificationsTab(): JSX.Element {
       <FocusModeRow focusUntil={settings.focusUntil} />
 
       <div className="catalog-category" style={{ marginTop: 20 }}>
-        Por red social
+        {t('set.notif.perNetwork')}
       </div>
       {state.profiles.map((profile) => (
         <div key={profile.id} style={{ marginBottom: 10 }}>
           <div className="settings-row-desc" style={{ margin: '10px 0 2px', display: 'flex', alignItems: 'center', gap: 6 }}>
             <ProfileIcon name={profile.icon} size={13} color={profile.color} />
-            {profile.name}
+            {profileLabel(profile, t)}
           </div>
-          {profile.services.length === 0 && <div className="settings-row-desc">Sin redes en este perfil.</div>}
+          {profile.services.length === 0 && <div className="settings-row-desc">{t('set.notif.noNetworks')}</div>}
           {profile.services.map((instance) => {
             const entry = getCatalogEntry(instance.catalogId)
             if (!entry) return null
@@ -343,6 +366,7 @@ function NotificationsTab(): JSX.Element {
 }
 
 function ExtensionsTab(): JSX.Element {
+  const t = useT()
   const [extensionsList, setExtensionsList] = useState<InstalledExtension[]>([])
   const [detectOpen, setDetectOpen] = useState(false)
 
@@ -356,19 +380,16 @@ function ExtensionsTab(): JSX.Element {
 
   return (
     <div>
-      <h3>Extensiones</h3>
-      <p className="section-desc">Instala bloqueadores de anuncios y otras extensiones dentro de cada red social embebida.</p>
+      <h3>{t('set.ext.title')}</h3>
+      <p className="section-desc">{t('set.ext.desc')}</p>
 
       <div className="banner">
-        <span>
-          Socialite ejecuta cada red en un motor Chromium, así que las extensiones de Chrome/Edge/Brave funcionan de forma nativa. Las de Firefox comparten el
-          mismo estándar (WebExtensions) y muchas también funcionan, pero es soporte experimental: las que usan APIs exclusivas de Firefox pueden fallar.
-        </span>
+        <span>{t('set.ext.banner')}</span>
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <button className="btn btn-primary" onClick={() => setDetectOpen(true)}>
-          <Puzzle size={14} /> Detectar instaladas
+          <Puzzle size={14} /> {t('set.ext.detect')}
         </button>
         <button
           className="btn btn-secondary"
@@ -377,7 +398,7 @@ function ExtensionsTab(): JSX.Element {
             if (res) refresh()
           }}
         >
-          <FolderInput size={14} /> Cargar carpeta (Chrome)
+          <FolderInput size={14} /> {t('set.ext.loadFolder')}
         </button>
         <button
           className="btn btn-secondary"
@@ -386,11 +407,11 @@ function ExtensionsTab(): JSX.Element {
             if (res) refresh()
           }}
         >
-          <FolderInput size={14} /> Cargar .xpi (Firefox)
+          <FolderInput size={14} /> {t('set.ext.loadXpi')}
         </button>
       </div>
 
-      {extensionsList.length === 0 && <p className="section-desc">Todavía no has instalado ninguna extensión.</p>}
+      {extensionsList.length === 0 && <p className="section-desc">{t('set.ext.none')}</p>}
 
       {extensionsList.map((ext) => (
         <div className="ext-row" key={ext.id}>
@@ -401,12 +422,12 @@ function ExtensionsTab(): JSX.Element {
               v{ext.version} {ext.sourceBrowser ? `· ${ext.sourceBrowser}` : ''}
             </div>
           </div>
-          {ext.sourceBrowser === 'Firefox' && <span className="pill firefox">experimental</span>}
+          {ext.sourceBrowser === 'Firefox' && <span className="pill firefox">{t('common.experimental')}</span>}
           <Switch on={ext.enabled} onChange={async (v) => { await window.socialite.toggleExtension(ext.id, v); refresh() }} />
           <button
             className="toolbar-icon-btn"
-            title="Eliminar"
-            aria-label={`Eliminar extensión ${ext.name}`}
+            title={t('set.ext.remove')}
+            aria-label={t('set.ext.removeAria', { name: ext.name })}
             onClick={async () => {
               await window.socialite.removeExtension(ext.id)
               refresh()
@@ -423,25 +444,134 @@ function ExtensionsTab(): JSX.Element {
 }
 
 function PrivacyTab(): JSX.Element {
+  const t = useT()
   const settings = useStore((s) => s.state.settings)
 
   return (
     <div>
-      <h3>Privacidad</h3>
-      <p className="section-desc">Cada red social vive en su propia sesión aislada por perfil: cookies, almacenamiento e inicio de sesión no se comparten entre perfiles ni entre redes.</p>
+      <h3>{t('set.privacy.title')}</h3>
+      <p className="section-desc">{t('set.privacy.desc')}</p>
 
-      <Row label="Bloquear rastreadores conocidos" desc="Bloquea peticiones a una lista de dominios de publicidad/analítica de terceros (no afecta al propio sitio).">
+      <Row label={t('set.privacy.trackers')} desc={t('set.privacy.trackers.desc')}>
         <Switch on={settings.blockTrackers} onChange={(v) => window.socialite.updateSettings({ blockTrackers: v })} />
       </Row>
 
-      <Row label="Datos de sesión" desc="Para borrar el inicio de sesión de una red concreta, haz clic derecho sobre ella en la barra lateral.">
+      <Row label={t('set.privacy.session')} desc={t('set.privacy.session.desc')}>
         <span />
+      </Row>
+
+    </div>
+  )
+}
+
+const STORAGE_PARTS: { key: keyof Omit<StorageUsage, 'total'>; label: TKey; desc: TKey; color: string }[] = [
+  { key: 'cache', label: 'set.storage.cache', desc: 'set.storage.cache.desc', color: 'var(--accent)' },
+  { key: 'codeCache', label: 'set.storage.code', desc: 'set.storage.code.desc', color: 'var(--warning)' },
+  { key: 'offline', label: 'set.storage.offline', desc: 'set.storage.offline.desc', color: 'var(--success)' },
+  { key: 'sessions', label: 'set.storage.sessions', desc: 'set.storage.sessions.desc', color: 'var(--text-tertiary)' }
+]
+
+const CACHE_LIMITS = [0, 100, 250, 500, 1024, 2048]
+
+function StorageSection(): JSX.Element {
+  const t = useT()
+  const lang = useLang()
+  const limit = useStore((s) => s.state.settings.cacheLimitMB)
+  const confirmAction = useStore((s) => s.confirmAction)
+  const [usage, setUsage] = useState<StorageUsage | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+
+  const refresh = useCallback(async (): Promise<StorageUsage> => {
+    const next = await window.socialite.getStorageUsage()
+    setUsage(next)
+    return next
+  }, [])
+
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  async function clear(): Promise<void> {
+    const ok = await confirmAction({ title: t('set.storage.confirmTitle'), message: t('set.storage.confirmMsg'), confirmLabel: t('set.storage.clear') })
+    if (!ok) return
+    setBusy(true)
+    setNote(null)
+    const before = usage?.total ?? 0
+    try {
+      await window.socialite.clearCache()
+      const after = await refresh()
+      setNote(t('set.storage.cleared', { size: formatBytes(Math.max(0, before - after.total), lang) }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const limitLabel = (mb: number): string => (mb === 0 ? t('set.storage.limit.off') : mb >= 1024 ? t('set.storage.limit.gb', { n: mb / 1024 }) : t('set.storage.limit.mb', { n: mb }))
+  const total = usage?.total || 1
+
+  return (
+    <div>
+      <h3>{t('set.storage.title')}</h3>
+      <p className="section-desc">{t('set.storage.desc')}</p>
+
+      {usage ? (
+        <>
+          <div className="storage-bar" aria-hidden="true">
+            {STORAGE_PARTS.map((p) => (
+              <span key={p.key} style={{ width: `${(usage[p.key] / total) * 100}%`, background: p.color }} />
+            ))}
+          </div>
+          {STORAGE_PARTS.map((p) => (
+            <div className="storage-row" key={p.key}>
+              <span className="storage-dot" style={{ background: p.color }} />
+              <div className="storage-row-text">
+                <div className="settings-row-label">{t(p.label)}</div>
+                <div className="settings-row-desc">{t(p.desc)}</div>
+              </div>
+              <span className="storage-row-size">{formatBytes(usage[p.key], lang)}</span>
+            </div>
+          ))}
+          <div className="storage-row">
+            <div className="storage-row-text settings-row-label">{t('set.storage.total')}</div>
+            <span className="storage-row-size" style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+              {formatBytes(usage.total, lang)}
+            </span>
+          </div>
+        </>
+      ) : (
+        <p className="section-desc">{t('set.storage.loading')}</p>
+      )}
+
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '14px 0 6px', flexWrap: 'wrap' }}>
+        <button className="btn btn-primary" disabled={busy} onClick={clear}>
+          <Trash2 size={14} /> {busy ? t('set.storage.clearing') : t('set.storage.clear')}
+        </button>
+        <button className="btn btn-secondary" disabled={busy} onClick={refresh}>
+          <RefreshCw size={14} /> {t('set.storage.refresh')}
+        </button>
+        {note && (
+          <span className="settings-row-desc" role="status">
+            {note}
+          </span>
+        )}
+      </div>
+
+      <Row label={t('set.storage.limit')} desc={t('set.storage.limit.desc')}>
+        <select aria-label={t('set.storage.limit')} value={limit ?? 500} onChange={(e) => window.socialite.updateSettings({ cacheLimitMB: Number(e.target.value) })}>
+          {CACHE_LIMITS.map((mb) => (
+            <option key={mb} value={mb}>
+              {limitLabel(mb)}
+            </option>
+          ))}
+        </select>
       </Row>
     </div>
   )
 }
 
 function AboutTab(): JSX.Element {
+  const t = useT()
   const [version, setVersion] = useState('')
   const [status, setStatus] = useState<UpdateStatus>({ state: 'idle' })
 
@@ -453,8 +583,8 @@ function AboutTab(): JSX.Element {
 
   return (
     <div>
-      <h3>Acerca de Socialite</h3>
-      <p className="section-desc">Versión {version || '…'}</p>
+      <h3>{t('set.about.title')}</h3>
+      <p className="section-desc">{t('set.about.version', { version: version || '…' })}</p>
 
       <div className="update-card">
         <div className="update-card-text">
@@ -464,56 +594,57 @@ function AboutTab(): JSX.Element {
       </div>
 
       <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
-        Todas tus redes sociales, correo y mensajería en una sola app de escritorio nativa — organizadas por perfiles, cada uno con sesiones completamente
-        aisladas, notificaciones configurables por red y soporte para extensiones tipo bloqueador de anuncios.
+        {t('set.about.text')}
       </p>
       <p style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 16 }}>
-        Los iconos a color de los perfiles usan el set "flat-color-icons" de Icons8, licenciado bajo MIT.
+        {t('set.about.license')}
       </p>
     </div>
   )
 }
 
 function UpdateMessage({ status }: { status: UpdateStatus }): JSX.Element {
+  const t = useT()
   switch (status.state) {
     case 'checking':
-      return <span>Buscando actualizaciones…</span>
+      return <span>{t('update.checking')}</span>
     case 'none':
-      return <span>Estás en la última versión.</span>
+      return <span>{t('update.none')}</span>
     case 'available':
-      return <span>Hay una versión nueva disponible: <strong>{status.version}</strong>.</span>
+      return <span>{t('update.available', { version: status.version })}</span>
     case 'downloading':
-      return <span>Descargando la versión {status.version}… {status.percent}%</span>
+      return <span>{t('update.downloading', { version: status.version, percent: status.percent })}</span>
     case 'downloaded':
-      return <span>La versión <strong>{status.version}</strong> está lista para instalarse.</span>
+      return <span>{t('update.downloaded', { version: status.version })}</span>
     case 'unsupported':
       return <span>{status.reason}</span>
     case 'error':
-      return <span style={{ color: 'var(--danger)' }}>No se pudo comprobar: {status.message}</span>
+      return <span style={{ color: 'var(--danger)' }}>{t('update.error', { message: status.message })}</span>
     default:
-      return <span>Las actualizaciones se descargan del repositorio de lanzamientos de Socialite.</span>
+      return <span>{t('update.idle')}</span>
   }
 }
 
 function UpdateAction({ status }: { status: UpdateStatus }): JSX.Element | null {
+  const t = useT()
   if (status.state === 'available') {
     return (
       <button className="btn btn-primary" onClick={() => window.socialite.downloadUpdate()}>
-        <Download size={14} /> Descargar
+        <Download size={14} /> {t('update.download')}
       </button>
     )
   }
   if (status.state === 'downloaded') {
     return (
       <button className="btn btn-primary" onClick={() => window.socialite.installUpdate()}>
-        <RefreshCw size={14} /> Reiniciar e instalar
+        <RefreshCw size={14} /> {t('update.install')}
       </button>
     )
   }
   if (status.state === 'checking' || status.state === 'downloading' || status.state === 'unsupported') return null
   return (
     <button className="btn btn-secondary" onClick={() => window.socialite.checkForUpdates()}>
-      <RefreshCw size={14} /> Buscar actualizaciones
+      <RefreshCw size={14} /> {t('update.check')}
     </button>
   )
 }

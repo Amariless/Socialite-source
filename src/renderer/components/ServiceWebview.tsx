@@ -3,6 +3,7 @@ import { RotateCw, AlertTriangle } from 'lucide-react'
 import type { CatalogService, ServiceInstance } from '../../shared/types'
 import { navigateHistory } from '../lib/webview'
 import { useStore } from '../state/store'
+import { useT, tr } from '../lib/i18n'
 
 interface Props {
   profileId: string
@@ -16,6 +17,7 @@ interface Props {
 
 function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnread, registerReload }: Props): JSX.Element {
   const webviewRef = useRef<Electron.WebviewTag | null>(null)
+  const t = useT()
   const [partition, setPartition] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -41,7 +43,7 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
     }
     function onDidFailLoad(e: Electron.DidFailLoadEvent): void {
       if (e.errorCode === -3) return // ERR_ABORTED, normal en navegaciones canceladas
-      setFailed(e.errorDescription || 'No se pudo cargar')
+      setFailed(e.errorDescription || tr('service.loadFailed'))
       setLoading(false)
     }
     function onRenderProcessGone(e: Event): void {
@@ -122,7 +124,7 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
         style={{ width: '100%', height: '100%', display: 'flex' }}
       />
       {loading && !failed && (
-        <div className="empty-state" role="status" aria-label={`Cargando ${entry.name}`} style={{ position: 'absolute', inset: 0, background: 'var(--bg-app)' }}>
+        <div className="empty-state" role="status" aria-label={t('service.loading', { name: entry.name })} style={{ position: 'absolute', inset: 0, background: 'var(--bg-app)' }}>
           <div style={{ width: 28, height: 28, borderRadius: '50%', border: '3px solid var(--border-strong)', borderTopColor: 'var(--accent)', animation: 'spin 0.8s linear infinite' }} />
           <style>{'@keyframes spin { to { transform: rotate(360deg) } }'}</style>
         </div>
@@ -130,8 +132,8 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
       {crashed && crashCount.current >= 3 && (
         <div className="empty-state" style={{ position: 'absolute', inset: 0, background: 'var(--bg-app)' }} role="alert">
           <AlertTriangle size={30} color="var(--warning)" />
-          <h2>{entry.name} dejó de responder</h2>
-          <p>La pestaña se cerró inesperadamente varias veces seguidas.</p>
+          <h2>{t('service.crashedTitle', { name: entry.name })}</h2>
+          <p>{t('service.crashedDesc')}</p>
           <button
             className="btn btn-secondary"
             onClick={() => {
@@ -140,17 +142,17 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
               webviewRef.current?.reload()
             }}
           >
-            <RotateCw size={14} /> Recargar
+            <RotateCw size={14} /> {t('common.reload')}
           </button>
         </div>
       )}
       {failed && (
         <div className="empty-state" style={{ position: 'absolute', inset: 0, background: 'var(--bg-app)' }}>
           <AlertTriangle size={30} color="var(--warning)" />
-          <h2>No se pudo cargar {entry.name}</h2>
-          <p>{failed}. Comprueba tu conexión a internet.</p>
+          <h2>{t('service.failTitle', { name: entry.name })}</h2>
+          <p>{t('service.failDesc', { reason: failed })}</p>
           <button className="btn btn-secondary" onClick={() => webviewRef.current?.reload()}>
-            <RotateCw size={14} /> Reintentar
+            <RotateCw size={14} /> {t('common.retry')}
           </button>
         </div>
       )}

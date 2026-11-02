@@ -2,6 +2,7 @@ import type { AppState } from '../shared/types'
 import { DEFAULT_SETTINGS } from '../shared/types'
 import store from './store'
 import { detectInstalledBrowsers } from './browserDetect'
+import { isLangSetting } from '../shared/i18n'
 
 // Último ejecutable elegido a mano con el selector de archivos (ver browser:pick-custom).
 let pickedBrowserPath: string | null = null
@@ -26,6 +27,14 @@ export function sanitizeSettingsPatch(raw: unknown): Partial<AppState['settings'
     if (key === 'externalBrowserPath') {
       const allowed = new Set([...detectInstalledBrowsers().map((b) => b.path), ...(pickedBrowserPath ? [pickedBrowserPath] : [])])
       if (value === '' || (typeof value === 'string' && allowed.has(value))) out[key] = value
+      continue
+    }
+    if (key === 'language') {
+      if (isLangSetting(value)) out[key] = value
+      continue
+    }
+    if (key === 'cacheLimitMB') {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100_000) out[key] = Math.round(value)
       continue
     }
     if (typeof value === typeof defaults[key] && (typeof value !== 'object' || value === null || !Array.isArray(value))) out[key] = value

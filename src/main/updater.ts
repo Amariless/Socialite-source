@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { UpdateStatus } from '../shared/types'
 import { is } from './is'
+import { tr } from './i18n'
 
 // Actualizaciones desde el repositorio público de lanzamientos en GitHub (ver "publish"
 // en package.json). electron-updater compara la versión de esta build con la del último
@@ -50,12 +51,12 @@ function configure(): void {
     setStatus({ state: 'downloading', version, percent: Math.round(p.percent) })
   })
   autoUpdater.on('update-downloaded', (info) => setStatus({ state: 'downloaded', version: info.version }))
-  autoUpdater.on('error', (err) => setStatus({ state: 'error', message: err?.message ?? 'Error desconocido al actualizar' }))
+  autoUpdater.on('error', (err) => setStatus({ state: 'error', message: err?.message ?? tr('update.unknownError') }))
 }
 
 async function check(): Promise<void> {
   if (!canUpdate()) {
-    setStatus({ state: 'unsupported', reason: 'Las actualizaciones solo funcionan en la app instalada, no en modo desarrollo.' })
+    setStatus({ state: 'unsupported', reason: tr('update.devMode') })
     return
   }
   configure()

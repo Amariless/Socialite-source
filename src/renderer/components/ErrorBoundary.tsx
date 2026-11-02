@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
+import { tr } from '../lib/i18n'
 
 interface Props {
   children: ReactNode
@@ -31,10 +32,10 @@ export default class ErrorBoundary extends Component<Props, State> {
         <div className="app-root">
           <div className="empty-state" style={{ height: '100vh' }}>
             <AlertTriangle size={32} color="var(--warning)" />
-            <h2>Algo falló en la interfaz</h2>
-            <p>{this.state.error.message || 'Error desconocido'}</p>
+            <h2>{tr('error.ui.title')}</h2>
+            <p>{this.state.error.message || tr('common.unknownError')}</p>
             <button className="btn btn-primary" onClick={() => location.reload()}>
-              <RotateCw size={14} /> Recargar
+              <RotateCw size={14} /> {tr('error.ui.reload')}
             </button>
           </div>
         </div>

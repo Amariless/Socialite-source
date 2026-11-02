@@ -9,8 +9,11 @@ import SettingsModal from './components/SettingsModal'
 import CommandPalette from './components/CommandPalette'
 import ConfirmDialog from './components/ConfirmDialog'
 import { navigateHistory } from './lib/webview'
+import { useLang, useT } from './lib/i18n'
 
 export default function App(): JSX.Element {
+  const t = useT()
+  const lang = useLang()
   const init = useStore((s) => s.init)
   const loaded = useStore((s) => s.loaded)
   const theme = useStore((s) => s.state.settings.theme)
@@ -61,6 +64,10 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
+    document.documentElement.lang = lang
+  }, [lang])
+
+  useEffect(() => {
     if (theme === 'system') {
       document.documentElement.removeAttribute('data-theme')
     } else {
@@ -99,7 +106,7 @@ export default function App(): JSX.Element {
       <div className="app-root">
         <TitleBar />
         <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ color: 'var(--text-tertiary)', fontSize: 13 }}>Cargando Socialite…</div>
+          <div style={{ color: 'var(--text-tertiary)', fontSize: 13 }}>{t('app.loading')}</div>
         </div>
       </div>
     )

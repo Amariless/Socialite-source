@@ -3,6 +3,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useStore } from '../state/store'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useFocusTrap } from '../hooks/useFocusTrap'
+import { useT } from '../lib/i18n'
 
 // Diálogo de confirmación propio de la app — mismo estilo que el resto de modales y
 // sin depender del confirm() del sistema (que cambia de aspecto según el escritorio).
@@ -20,6 +21,7 @@ function Dialog({
   request: NonNullable<ReturnType<typeof useStore.getState>['confirmRequest']>
   onResolve: (ok: boolean) => void
 }): JSX.Element {
+  const t = useT()
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   useEscapeClose(() => onResolve(false))
   const trapRef = useFocusTrap<HTMLDivElement>()
@@ -52,10 +54,10 @@ function Dialog({
         </div>
         <div className="modal-footer">
           <button ref={cancelRef} className="btn btn-secondary" onClick={() => onResolve(false)}>
-            Cancelar
+            {t('common.cancel')}
           </button>
           <button className={`btn ${request.danger ? 'btn-danger-solid' : 'btn-primary'}`} onClick={() => onResolve(true)}>
-            {request.confirmLabel ?? 'Aceptar'}
+            {request.confirmLabel ?? t('common.ok')}
           </button>
         </div>
       </div>

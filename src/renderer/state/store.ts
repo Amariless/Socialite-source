@@ -13,6 +13,10 @@ export interface BrowserTab {
   title: string
   favicon?: string
   loading: boolean
+  // Cuándo se creó (para animar su aparición) y si se está cerrando (animación de salida:
+  // la pestaña sigue en la lista unos instantes antes de quitarse del todo).
+  createdAt: number
+  closing?: boolean
 }
 
 export interface ConfirmRequest {
@@ -86,6 +90,9 @@ interface UiState {
 // a dónde ir escribiendo en la barra de dirección, como una pestaña nueva de cualquier
 // navegador normal.
 const NEW_TAB_URL = 'about:blank'
+
+// Debe coincidir con la duración de la animación `tab-out` de global.css.
+const TAB_CLOSE_MS = 140
 
 // Redes que el usuario cerró a propósito (Ctrl+W, rueda del ratón…): no se vuelven a
 // cargar solas en segundo plano hasta que las abra otra vez.
@@ -220,28 +227,38 @@ export const useStore = create<UiState>((set, get) => ({
 
   openNewBrowserTab: (url) => {
     const id = nanoid(10)
-    const tab: BrowserTab = { id, profileId: activeProfile(get().state)?.id ?? '', url: url || NEW_TAB_URL, title: 'Nueva pestaña', loading: true }
-    set((prev) => ({ browserTabs: [...prev.browserTabs, tab], activeBrowserTabId: id, mainView: 'browser' }))
+    const tab: BrowserTab = { id, profileId: activeProfile(get().state)?.id ?? '', url: url || NEW_TAB_URL, title: '', loading: true, createdAt: Date.now() }
+    set((prev) => ({
+      browserTabs: [...prev.browserTabs, tab],
+      activeBrowserTabId: id,
+      mainView: 'browser',
+      // Una pestaña en blanco deja el cursor listo en la barra de dirección.
+      focusAddressToken: url ? prev.focusAddressToken : prev.focusAddressToken + 1
+    }))
     return id
   },
 
   closeBrowserTab: (id) => {
     set((prev) => {
-      const closedIndex = prev.browserTabs.findIndex((t) => t.id === id)
-      const closedTab = prev.browserTabs[closedIndex] ?? null
-      const remaining = prev.browserTabs.filter((t) => t.id !== id)
+      const live = prev.browserTabs.filter((t) => !t.closing)
+      const closedIndex = live.findIndex((t) => t.id === id)
+      if (closedIndex < 0) return prev
+      const closedTab = live[closedIndex]
+      const remaining = live.filter((t) => t.id !== id)
       const wasActive = prev.activeBrowserTabId === id
       // Como en un navegador normal: al cerrar la pestaña activa, salta a la que
       // queda en su misma posición (la de su derecha, o la de su izquierda si era
       // la última) — no siempre a la última de la lista.
       const nextActive = wasActive ? (remaining[Math.min(closedIndex, remaining.length - 1)]?.id ?? null) : prev.activeBrowserTabId
       return {
-        browserTabs: remaining,
+        // La pestaña se marca como "cerrándose" y se quita de verdad cuando acaba su animación.
+        browserTabs: prev.browserTabs.map((t) => (t.id === id ? { ...t, closing: true } : t)),
         activeBrowserTabId: nextActive,
         mainView: remaining.length === 0 ? 'service' : prev.mainView,
-        lastClosedTab: closedTab
+        lastClosedTab: { ...closedTab, closing: undefined }
       }
     })
+    setTimeout(() => set((prev) => ({ browserTabs: prev.browserTabs.filter((t) => !(t.id === id && t.closing)) })), TAB_CLOSE_MS)
   },
 
   reopenClosedTab: () => {

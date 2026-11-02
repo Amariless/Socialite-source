@@ -8,6 +8,8 @@ export interface BrowserNavHandle {
   forward: () => void
   reload: () => void
   goTo: (url: string) => void
+  // Pasa el foco del teclado a la propia página (tras buscar en la barra de dirección).
+  focus: () => void
   canGoBack: boolean
   canGoForward: boolean
 }
@@ -83,6 +85,7 @@ function BrowserWebview({ profileId, tab, preloadUrl, visible, onUpdate, registe
         forward: () => el?.goForward(),
         reload: () => el?.reload(),
         goTo: (url: string) => el?.loadURL(normalizeUrl(url)),
+        focus: () => el?.focus(),
         canGoBack: safeCall(() => el!.canGoBack(), false),
         canGoForward: safeCall(() => el!.canGoForward(), false)
       })
@@ -123,6 +126,7 @@ function BrowserWebview({ profileId, tab, preloadUrl, visible, onUpdate, registe
       forward: () => el?.goForward(),
       reload: () => el?.reload(),
       goTo: (url: string) => el?.loadURL(normalizeUrl(url)),
+      focus: () => el?.focus(),
       canGoBack: false,
       canGoForward: false
     })

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronUp, ChevronDown, X } from 'lucide-react'
 import { visibleWebview } from '../lib/webview'
+import { useT } from '../lib/i18n'
 
 // Buscar en la página (Ctrl+F) y zoom (Ctrl +/-/0) para la red o pestaña que se está
 // viendo. Un <webview> no trae barra de búsqueda ni atajos de zoom propios.
 // Las redes nativas (Outlook) usan otra vista y quedan fuera.
 export default function PageTools(): JSX.Element | null {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [result, setResult] = useState<{ active: number; total: number } | null>(null)
@@ -75,8 +77,8 @@ export default function PageTools(): JSX.Element | null {
       <input
         ref={inputRef}
         autoFocus
-        aria-label="Buscar en la página"
-        placeholder="Buscar en la página"
+        aria-label={t('find.label')}
+        placeholder={t('find.label')}
         value={text}
         onChange={(e) => {
           setText(e.target.value)
@@ -96,13 +98,13 @@ export default function PageTools(): JSX.Element | null {
       <span className="find-count" aria-live="polite">
         {result ? `${result.active}/${result.total}` : ''}
       </span>
-      <button className="toolbar-icon-btn" aria-label="Anterior" onClick={() => search(false, true)}>
+      <button className="toolbar-icon-btn" aria-label={t('find.prev')} onClick={() => search(false, true)}>
         <ChevronUp size={15} />
       </button>
-      <button className="toolbar-icon-btn" aria-label="Siguiente" onClick={() => search(true, true)}>
+      <button className="toolbar-icon-btn" aria-label={t('find.next')} onClick={() => search(true, true)}>
         <ChevronDown size={15} />
       </button>
-      <button className="toolbar-icon-btn" aria-label="Cerrar búsqueda" onClick={close}>
+      <button className="toolbar-icon-btn" aria-label={t('find.close')} onClick={close}>
         <X size={15} />
       </button>
     </div>

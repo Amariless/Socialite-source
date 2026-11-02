@@ -7,6 +7,7 @@ function defaultProfiles(): Profile[] {
   const personal: Profile = {
     id: nanoid(8),
     name: 'Personal',
+    defaultName: true,
     icon: 'User',
     color: '#6C5CE7',
     services: []
@@ -40,6 +41,11 @@ function migrate(): void {
     return p
   })
   if (changed) store.set('profiles', migrated as Profile[])
+  // Perfiles guardados antes de existir `defaultName`: el que sigue llamándose "Personal" cuenta como no renombrado.
+  const current0 = store.get('profiles')
+  if (current0.some((p) => p.defaultName === undefined && p.name === 'Personal')) {
+    store.set('profiles', current0.map((p) => (p.defaultName === undefined && p.name === 'Personal' ? { ...p, defaultName: true } : p)))
+  }
 
   const settings = store.get('settings')
   if (settings.sidebarWidth === undefined) {
@@ -65,6 +71,8 @@ function migrate(): void {
   if (settings.focusOnNotificationClick === undefined) {
     store.set('settings.focusOnNotificationClick', DEFAULT_SETTINGS.focusOnNotificationClick)
   }
+  if (settings.language === undefined) store.set('settings.language', DEFAULT_SETTINGS.language)
+  if (settings.cacheLimitMB === undefined) store.set('settings.cacheLimitMB', DEFAULT_SETTINGS.cacheLimitMB)
   if (settings.externalBrowserPath === undefined) {
     store.set('settings.externalBrowserPath', DEFAULT_SETTINGS.externalBrowserPath)
   }

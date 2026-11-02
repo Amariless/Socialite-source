@@ -5,9 +5,12 @@ import { CATEGORIES } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useFocusTrap } from '../hooks/useFocusTrap'
+import { useT, profileLabel, type TFn } from '../lib/i18n'
+import { categoryKey, noteKey } from '../../shared/i18n'
 
 export default function AddServiceModal({ onClose }: { onClose: () => void }): JSX.Element {
   useEscapeClose(onClose)
+  const t = useT()
   const trapRef = useFocusTrap<HTMLDivElement>()
   const catalog = useStore((s) => s.catalog)
   const customServices = useStore((s) => s.state.customServices)
@@ -27,10 +30,16 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
     return [...catalog, ...customServices.filter((c) => !officialIds.has(c.id))]
   }, [catalog, customServices])
 
+  const categoryLabel = (category: string): string => {
+    const key = categoryKey(category)
+    return key ? t(key) : category
+  }
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return fullCatalog.filter((c) => !q || c.name.toLowerCase().includes(q) || c.category.toLowerCase().includes(q))
-  }, [fullCatalog, query])
+    return fullCatalog.filter((c) => !q || c.name.toLowerCase().includes(q) || categoryLabel(c.category).toLowerCase().includes(q))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullCatalog, query, t])
 
   async function add(catalogId: string): Promise<void> {
     if (!profile) return
@@ -40,9 +49,9 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
 
   async function removeCustom(entry: { id: string; name: string }): Promise<void> {
     const ok = await confirmAction({
-      title: `¿Eliminar "${entry.name}"?`,
-      message: 'Se quitará de la lista y de todos los perfiles donde lo hayas añadido, junto con su sesión iniciada. Esta acción no se puede deshacer.',
-      confirmLabel: 'Eliminar sitio',
+      title: t('add.delTitle', { name: entry.name }),
+      message: t('add.delMsg'),
+      confirmLabel: t('add.delConfirm'),
       danger: true
     })
     if (!ok) return
@@ -58,14 +67,14 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
     <div className="modal-overlay" onMouseDown={onClose}>
       <div ref={trapRef} className="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-service-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 id="add-service-title">Añadir red social a "{profile?.name}"</h2>
-          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label="Cerrar">
+          <h2 id="add-service-title">{t('add.title', { name: profile ? profileLabel(profile, t) : '' })}</h2>
+          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label={t('common.close')}>
             <X size={16} />
           </button>
         </div>
         <div className="modal-body">
           <div className="catalog-search">
-            <input autoFocus placeholder="Buscar (WhatsApp, Telegram, TikTok…)" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input autoFocus placeholder={t('add.search')} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
 
           {customFormOpen ? (
@@ -78,7 +87,7 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
             />
           ) : (
             <button className="btn btn-secondary" style={{ marginBottom: 16 }} onClick={() => setCustomFormOpen(true)}>
-              <Plus size={14} /> Añadir sitio personalizado
+              <Plus size={14} /> {t('add.custom')}
             </button>
           )}
 
@@ -87,7 +96,7 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
             if (items.length === 0) return null
             return (
               <div key={category} className="catalog-section">
-                <div className="catalog-category">{category}</div>
+                <div className="catalog-category">{categoryLabel(category)}</div>
                 <div className="catalog-grid">
                   {items.map((entry) => {
                     const already = addedCatalogIds.has(entry.id) || addedNow.has(entry.id)
@@ -98,15 +107,15 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
                           <ServiceIcon service={entry} size={30} radius={9} />
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <div className="catalog-item-name">{entry.name}</div>
-                            {entry.notes && <div className="catalog-item-notes">{entry.notes}</div>}
+                            {noteLabel(entry, t) && <div className="catalog-item-notes">{noteLabel(entry, t)}</div>}
                           </div>
                           {already && <Check size={15} color="var(--success)" />}
                         </button>
                         {isCustom && (
                           <button
                             className="catalog-item-delete"
-                            title={`Eliminar ${entry.name}`}
-                            aria-label={`Eliminar el sitio personalizado ${entry.name}`}
+                            title={t('add.delTip', { name: entry.name })}
+                            aria-label={t('add.delAria', { name: entry.name })}
                             onClick={() => removeCustom(entry)}
                           >
                             <Trash2 size={13} />
@@ -122,12 +131,18 @@ export default function AddServiceModal({ onClose }: { onClose: () => void }): J
         </div>
         <div className="modal-footer">
           <button className="btn btn-secondary" onClick={onClose}>
-            Listo
+            {t('common.done')}
           </button>
         </div>
       </div>
     </div>
   )
+}
+
+// Las notas de las redes del catálogo se traducen por id; las de un sitio personalizado no tienen.
+function noteLabel(entry: { id: string; embedMode?: string; notes?: string }, t: TFn): string | null {
+  const key = noteKey(entry.id, entry.embedMode)
+  return key ? t(key) : null
 }
 
 function CustomServiceForm({
@@ -137,6 +152,7 @@ function CustomServiceForm({
   onCancel: () => void
   onCreated: (entry: { id: string; name: string; url: string }) => void
 }): JSX.Element {
+  const t = useT()
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -163,14 +179,14 @@ function CustomServiceForm({
           autoFocus
           className="text-input"
           style={{ flex: 1 }}
-          placeholder="Nombre (ej. Mi foro favorito)"
+          placeholder={t('add.namePh')}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <input
           className="text-input"
           style={{ flex: 2 }}
-          placeholder="URL (ej. foro.ejemplo.com)"
+          placeholder={t('add.urlPh')}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
@@ -178,10 +194,10 @@ function CustomServiceForm({
       {error && <p style={{ color: 'var(--danger)', fontSize: 12.5, margin: 0 }}>{error}</p>}
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="submit" className="btn btn-primary" disabled={!name.trim() || !url.trim() || busy}>
-          {busy ? 'Agregando…' : 'Agregar'}
+          {busy ? t('add.adding') : t('add.add')}
         </button>
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
-          Cancelar
+          {t('common.cancel')}
         </button>
       </div>
     </form>

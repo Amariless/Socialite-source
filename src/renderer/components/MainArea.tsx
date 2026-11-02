@@ -10,8 +10,10 @@ import EmptyState from './EmptyState'
 import PageTools from './PageTools'
 import { navigateHistory } from '../lib/webview'
 import { useHibernation } from '../hooks/useHibernation'
+import { useT } from '../lib/i18n'
 
 export default function MainArea(): JSX.Element {
+  const t = useT()
   const profile = useActiveProfile()
   useHibernation()
   const allProfiles = useStore((s) => s.state.profiles)
@@ -57,7 +59,7 @@ export default function MainArea(): JSX.Element {
   useEffect(() => {
     function runShortcut(action: string): void {
       const s = useStore.getState()
-      const tabs = s.browserTabs
+      const tabs = s.browserTabs.filter((x) => !x.closing)
       const activeTabId = s.activeBrowserTabId
       const inBrowser = s.mainView === 'browser'
       const serviceMatch = /^service-(\d)$/.exec(action)
@@ -162,8 +164,8 @@ export default function MainArea(): JSX.Element {
               <>
                 <button
                   className="toolbar-icon-btn"
-                  title={activeInstance.notificationsEnabled ? 'Silenciar' : 'Activar notificaciones'}
-                  aria-label={activeInstance.notificationsEnabled ? 'Silenciar notificaciones' : 'Activar notificaciones'}
+                  title={activeInstance.notificationsEnabled ? t('tool.mute') : t('tool.unmute')}
+                  aria-label={activeInstance.notificationsEnabled ? t('tool.muteAria') : t('tool.unmuteAria')}
                   aria-pressed={activeInstance.notificationsEnabled}
                   onClick={() =>
                     window.socialite.updateService(profile.id, activeInstance.instanceId, { notificationsEnabled: !activeInstance.notificationsEnabled })
@@ -174,17 +176,17 @@ export default function MainArea(): JSX.Element {
                 {activeEntry.embedMode === 'native' && (
                   <button
                     className="toolbar-icon-btn"
-                    title={`Abrir ${activeEntry.name} en ventana dedicada (recomendado — Google/Microsoft bloquean el login aquí dentro; esa ventana sí funciona completo, es un navegador real)`}
-                    aria-label={`Abrir ${activeEntry.name} en ventana dedicada de un navegador real`}
+                    title={t('tool.nativeTitle', { name: activeEntry.name })}
+                    aria-label={t('tool.nativeAria', { name: activeEntry.name })}
                     onClick={() => window.socialite.loginWithExternalBrowser(profile.id, activeEntry.url)}
                   >
                     <LogIn size={15} />
                   </button>
                 )}
-                <button className="toolbar-icon-btn" title="Abrir en el navegador del sistema" aria-label="Abrir en el navegador del sistema" onClick={() => window.socialite.openExternal(activeEntry.url)}>
+                <button className="toolbar-icon-btn" title={t('tool.openSystem')} aria-label={t('tool.openSystem')} onClick={() => window.socialite.openExternal(activeEntry.url)}>
                   <ExternalLink size={15} />
                 </button>
-                <button className="toolbar-icon-btn" title="Recargar" aria-label="Recargar" onClick={() => reloadFns.current.get(activeInstance.instanceId)?.()}>
+                <button className="toolbar-icon-btn" title={t('common.reload')} aria-label={t('common.reload')} onClick={() => reloadFns.current.get(activeInstance.instanceId)?.()}>
                   <RotateCw size={15} />
                 </button>
               </>
@@ -238,7 +240,7 @@ export default function MainArea(): JSX.Element {
           )}
 
         {preloadUrl &&
-          browserTabs.map((tab) => (
+          browserTabs.filter((tab) => !tab.closing).map((tab) => (
             <BrowserWebview
               key={tab.id}
               profileId={tab.profileId || profile.id}

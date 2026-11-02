@@ -6,6 +6,7 @@ import os from 'os'
 import AdmZip from 'adm-zip'
 import { nanoid } from 'nanoid'
 import store from './store'
+import { tr } from './i18n'
 import type { InstalledExtension, DetectedExtension } from '../shared/types'
 
 // ---------------------------------------------------------------------------
@@ -117,7 +118,7 @@ async function resolveName(dir: string, manifest: Record<string, any>): Promise<
       name = key
     }
   }
-  return name || 'Extensión sin nombre'
+  return name || tr('ext.unnamed')
 }
 
 async function resolveIcon(dir: string, manifest: Record<string, any>): Promise<string | undefined> {
@@ -169,7 +170,7 @@ function resolveZipName(zip: AdmZip, manifest: Record<string, any>): string {
       name = key
     }
   }
-  return name || 'Extensión sin nombre'
+  return name || tr('ext.unnamed')
 }
 
 function resolveZipIcon(zip: AdmZip, manifest: Record<string, any>): string | undefined {
@@ -248,7 +249,7 @@ async function extractXpi(xpiPath: string, rawExtId: string): Promise<string> {
   const extId = safeExtId(rawExtId)
   const root = path.resolve(importedExtensionsDir())
   const destDir = path.resolve(root, extId)
-  if (!destDir.startsWith(root + path.sep)) throw new Error('Identificador de extensión no válido')
+  if (!destDir.startsWith(root + path.sep)) throw new Error(tr('err.extBadId'))
   await fs.rm(destDir, { recursive: true, force: true })
   await fs.mkdir(destDir, { recursive: true })
   const zip = new AdmZip(xpiPath)
@@ -323,7 +324,7 @@ export async function addExtensionFromPath(dirPath: string): Promise<InstalledEx
 export async function addExtensionFromXpi(xpiPath: string): Promise<InstalledExtension> {
   const zip = new AdmZip(xpiPath)
   const manifest = readZipManifest(zip)
-  if (!manifest) throw new Error('El archivo .xpi no contiene un manifest.json válido')
+  if (!manifest) throw new Error(tr('err.xpiNoManifest'))
   const id =
     manifest.browser_specific_settings?.gecko?.id ||
     manifest.applications?.gecko?.id ||
@@ -349,7 +350,7 @@ export async function addDetectedExtension(requested: DetectedExtension): Promis
   // No nos fiamos del objeto que manda la interfaz: se vuelve a escanear y se usa el
   // que de verdad existe en este equipo (mismo id y ruta).
   const detected = (await scanInstalledExtensions()).find((d) => d.id === requested.id && d.path === requested.path)
-  if (!detected) throw new Error('Esa extensión ya no está disponible en el equipo')
+  if (!detected) throw new Error(tr('err.extGone'))
   let finalPath = detected.path
   if (detected.sourceBrowser === 'Firefox') {
     finalPath = await extractXpi(detected.path, detected.id)
