@@ -19,10 +19,10 @@
   --shadow-sm: 0 1px 2px rgba(16, 17, 22, 0.06);
   --shadow-md: 0 6px 20px rgba(16, 17, 22, 0.1);
   --shadow-lg: 0 20px 48px rgba(16, 17, 22, 0.18);
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 18px;
-  --radius-xl: 24px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
   color-scheme: light;
 }
 
@@ -267,7 +267,7 @@ button {
 
 /* ---- Sidebar ---- */
 .sidebar {
-  transition: width 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width 0.16s ease-out;
   flex-shrink: 0;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -301,7 +301,7 @@ button {
   max-width: 320px;
   overflow: hidden;
   white-space: nowrap;
-  transition: max-width 0.24s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.16s ease, margin 0.24s ease;
+  transition: max-width 0.16s ease-out, opacity 0.16s ease, margin 0.16s ease-out;
 }
 .sidebar.collapsed .sb-label {
   max-width: 0;
@@ -329,7 +329,7 @@ button {
   overflow-x: clip;
 }
 .sidebar-header {
-  transition: padding 0.24s ease;
+  transition: padding 0.16s ease-out;
 }
 .sidebar.collapsed .sidebar-header {
   padding-left: 15px;
@@ -353,7 +353,7 @@ button {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  transition: max-width 0.24s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.16s ease;
+  transition: max-width 0.16s ease-out, opacity 0.16s ease;
 }
 .sidebar.collapsed .sidebar-profile-name {
   max-width: 0;
@@ -362,7 +362,7 @@ button {
 }
 
 .sidebar-search {
-  transition: margin 0.24s ease, padding 0.24s ease, gap 0.24s ease;
+  transition: margin 0.16s ease-out, padding 0.16s ease-out, gap 0.16s ease-out;
   margin: 8px 16px 6px;
   display: flex;
   align-items: center;
@@ -442,7 +442,7 @@ button {
   font-size: 13.5px;
   font-weight: 500;
   position: relative;
-  transition: gap 0.24s ease, padding 0.24s ease, background 0.12s;
+  transition: gap 0.16s ease-out, padding 0.16s ease-out, background 0.12s;
 }
 
 .service-item:hover {
@@ -528,7 +528,7 @@ button {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  transition: gap 0.24s ease, background 0.12s, border-color 0.12s;
+  transition: gap 0.16s ease-out, background 0.12s, border-color 0.12s;
 }
 .btn-add-service:hover {
   background: var(--bg-hover);
@@ -768,12 +768,11 @@ button {
   transition: all 0.12s;
 }
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  background: var(--accent);
   color: white;
-  box-shadow: var(--shadow-sm);
 }
 .btn-primary:hover {
-  filter: brightness(1.07);
+  background: color-mix(in srgb, var(--accent) 86%, black);
 }
 .btn-secondary {
   background: var(--bg-elevated);
@@ -808,12 +807,11 @@ button {
   position: fixed;
   inset: 0;
   background: rgba(10, 10, 14, 0.5);
-  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 50;
-  animation: fade-in 0.12s ease-out;
+  animation: fade-in 0.1s ease-out;
 }
 
 @keyframes fade-in {
@@ -836,13 +834,13 @@ button {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: pop-in 0.14s ease-out;
+  animation: pop-in 0.1s ease-out;
 }
 
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -1163,7 +1161,7 @@ select,
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in 0.1s ease-out;
 }
 .command-input {
   width: 100%;
@@ -1413,4 +1411,75 @@ input:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ---- Aparición y cierre de pestañas de navegador ---- */
+@keyframes tab-in {
+  from {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    opacity: 0;
+  }
+}
+@keyframes tab-out {
+  to {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    margin-right: -4px;
+    opacity: 0;
+  }
+}
+.browser-tab.entering {
+  animation: tab-in 0.12s ease-out;
+  overflow: hidden;
+}
+.browser-tab.closing {
+  animation: tab-out 0.13s ease-in forwards;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ---- Almacenamiento y caché (Ajustes → Privacidad) ---- */
+.storage-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-hover);
+  margin: 4px 0 14px;
+}
+.storage-bar span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  transition: width 0.3s ease;
+}
+.storage-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 8px;
+  flex-shrink: 0;
+}
+.storage-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+.storage-row:last-child {
+  border-bottom: none;
+}
+.storage-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.storage-row-size {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
