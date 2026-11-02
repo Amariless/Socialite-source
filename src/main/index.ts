@@ -27,11 +27,26 @@ import { launchAppModeBrowser } from './externalBrowser'
 import { anotherInstanceIsAlive, writeOwnPidFile, removeOwnPidFile } from './singleInstance'
 import { sanitizeSettingsPatch, setPickedBrowserPath } from './settingsPatch'
 import { initDarkMode, reapplyAllDarkModes } from './darkMode'
+import { tr } from './i18n'
+import { clearCaches, getStorageUsage, startupCleanup } from './storage'
+import { loadWindowState, trackWindowState } from './windowState'
+import { applyAutostart, HIDDEN_ARG } from './autostart'
+import { installCrashLogging, logError } from './log'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
 const partitionSessions = new Map<string, Session>()
+// Se resuelve cuando termina la limpieza de caché del arranque (ver whenReady): ninguna sesión
+// se abre antes, así no se borra una carpeta que Chromium ya está usando.
+let startupCleanupDone: Promise<unknown> = Promise.resolve()
+
+// Tope del caché HTTP de cada sesión mientras la app está abierta (la mitad del límite
+// elegido; el resto es para el código compilado y los datos sin conexión).
+{
+  const limitMB = getSettings().cacheLimitMB
+  if (limitMB > 0) app.commandLine.appendSwitch('disk-cache-size', String(Math.round((limitMB * 1024 * 1024) / 2)))
+}
 
 function broadcastState(): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -197,12 +212,12 @@ function configurePartition(partition: string, profileId: string, instanceId: st
     try {
       const options: Electron.MessageBoxOptions = {
         type: 'question',
-        buttons: ['Compartir pantalla', 'Cancelar'],
+        buttons: [tr('dialog.share.button'), tr('common.cancel')],
         defaultId: 1,
         cancelId: 1,
-        title: 'Compartir pantalla',
-        message: `${getCatalogEntry(metaCatalogId(profileId, instanceId) ?? '')?.name ?? 'Una red'} quiere compartir tu pantalla`,
-        detail: 'Se compartirá la pantalla principal completa, con su audio.'
+        title: tr('dialog.share.title'),
+        message: tr('dialog.share.message', { name: getCatalogEntry(metaCatalogId(profileId, instanceId) ?? '')?.name ?? tr('dialog.share.fallbackName') }),
+        detail: tr('dialog.share.detail')
       }
       const { response } = mainWindow ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options)
       if (response !== 0) return callback({})
@@ -217,7 +232,7 @@ function configurePartition(partition: string, profileId: string, instanceId: st
   ses.on('will-download', (_e, item) => {
     item.once('done', (_ev, state) => {
       if (state !== 'completed' || isWithinDnd()) return
-      const notification = new Notification({ title: 'Descarga completada', body: item.getFilename() })
+      const notification = new Notification({ title: tr('download.done'), body: item.getFilename() })
       notification.on('click', () => shell.showItemInFolder(item.getSavePath()))
       notification.show()
     })
@@ -235,9 +250,7 @@ async function resyncAllExtensions(): Promise<void> {
 }
 
 function applyLoginItemSettings(): void {
-  const { startAtLogin } = getSettings()
-  if (process.platform === 'linux') return // manejar autostart en Linux vía .desktop queda fuera del MVP
-  app.setLoginItemSettings({ openAtLogin: startAtLogin, openAsHidden: true })
+  applyAutostart(getSettings().startAtLogin)
 }
 
 // En dev corremos directo desde la carpeta del proyecto (build/icon-256.png existe ahí
@@ -254,10 +267,10 @@ function buildTrayMenu(): Electron.Menu {
   const focusLeft = settings.focusUntil - Date.now()
   const startFocus = (minutes: number) => () => store.set('settings.focusUntil', Date.now() + minutes * 60_000)
   return Menu.buildFromTemplate([
-    { label: 'Abrir Socialite', click: () => showWindow('tray-menu') },
+    { label: tr('tray.open'), click: () => showWindow('tray-menu') },
     { type: 'separator' },
     {
-      label: 'No molestar',
+      label: tr('tray.dnd'),
       type: 'checkbox',
       checked: settings.dnd.enabled,
       click: (item) => {
@@ -265,16 +278,16 @@ function buildTrayMenu(): Electron.Menu {
       }
     },
     {
-      label: focusLeft > 0 ? `Concentración (${Math.ceil(focusLeft / 60_000)} min restantes)` : 'Modo concentración',
+      label: focusLeft > 0 ? tr('tray.focusLeft', { n: Math.ceil(focusLeft / 60_000) }) : tr('tray.focus'),
       submenu: [
-        { label: '25 minutos', click: startFocus(25) },
-        { label: '50 minutos', click: startFocus(50) },
-        { label: '2 horas', click: startFocus(120) },
-        { label: 'Desactivar', enabled: focusLeft > 0, click: () => store.set('settings.focusUntil', 0) }
+        { label: tr('tray.focus25'), click: startFocus(25) },
+        { label: tr('tray.focus50'), click: startFocus(50) },
+        { label: tr('tray.focus120'), click: startFocus(120) },
+        { label: tr('tray.focusOff'), enabled: focusLeft > 0, click: () => store.set('settings.focusUntil', 0) }
       ]
     },
     { type: 'separator' },
-    { label: 'Salir', click: () => { isQuitting = true; app.quit() } }
+    { label: tr('tray.quit'), click: () => { isQuitting = true; app.quit() } }
   ])
 }
 
@@ -284,7 +297,7 @@ function refreshTray(): void {
   if (!tray) return
   tray.setContextMenu(buildTrayMenu())
   const { focusUntil } = getSettings()
-  tray.setToolTip(focusUntil > Date.now() ? 'Socialite — modo concentración' : 'Socialite')
+  tray.setToolTip(focusUntil > Date.now() ? `Socialite — ${tr('tray.focus')}` : 'Socialite')
   // Al terminar el modo concentración, el menú y el tooltip se actualizan solos.
   if (trayRefreshTimer) clearTimeout(trayRefreshTimer)
   const left = focusUntil - Date.now()
@@ -349,10 +362,12 @@ function handleGuestFocus(profileId: string, instanceId: string): void {
   if (!mainWindow.isFocused()) pendingJump = { profileId, instanceId }
 }
 
+let uiCrashes: number[] = []
+
 function createWindow(): void {
+  const saved = loadWindowState()
   mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
+    ...(saved ? saved.bounds : { width: 1360, height: 860 }),
     minWidth: 980,
     minHeight: 620,
     show: false,
@@ -368,6 +383,9 @@ function createWindow(): void {
       spellcheck: getSettings().spellcheck
     }
   })
+
+  if (saved?.maximized) mainWindow.maximize()
+  trackWindowState(mainWindow)
 
   Menu.setApplicationMenu(null)
 
@@ -451,7 +469,21 @@ function createWindow(): void {
     mainWindow?.webContents.send('shortcut:action', action)
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  // Lanzada al iniciar sesión (--hidden) arranca solo en la bandeja, sin abrir la ventana.
+  // Si el proceso de la interfaz se cae, se registra y se recarga en vez de dejar la
+  // ventana en blanco; si se cuelga, solo se anota (suele recuperarse sola).
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    logError('render-process-gone', JSON.stringify(details))
+    // Máximo 3 recargas por minuto: si se cae al arrancar, no entra en un bucle infinito.
+    const now = Date.now()
+    uiCrashes = uiCrashes.filter((t) => now - t < 60_000).concat(now)
+    if (details.reason !== 'clean-exit' && details.reason !== 'killed' && uiCrashes.length <= 3) setTimeout(() => mainWindow?.webContents.reload(), 500)
+  })
+  mainWindow.on('unresponsive', () => logError('unresponsive', 'La ventana dejó de responder'))
+
+  mainWindow.on('ready-to-show', () => {
+    if (!process.argv.includes(HIDDEN_ARG)) mainWindow?.show()
+  })
 
   mainWindow.on('close', (e) => {
     const { closeToTray } = getSettings()
@@ -499,14 +531,19 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('profile:add', (_e, data: { name: string; icon: string; color: string }) => {
-    const profile: Profile = { id: nanoid(8), name: data.name || 'Nuevo perfil', icon: data.icon || 'User', color: data.color || '#6C5CE7', services: [] }
+    const profile: Profile = { id: nanoid(8), name: data.name || tr('rail.newProfile'), defaultName: false, icon: data.icon || 'User', color: data.color || '#6C5CE7', services: [] }
     store.set('profiles', [...store.get('profiles'), profile])
     return profile
   })
 
   ipcMain.handle('profile:update', (_e, id: string, patch: Partial<Profile>) => {
-    const profiles = store.get('profiles').map((p) => (p.id === id ? { ...p, ...patch } : p))
-    store.set('profiles', profiles)
+    // Solo estos campos: la interfaz no puede tocar el id ni las redes del perfil por aquí.
+    const clean: Partial<Profile> = {}
+    if (typeof patch?.name === 'string' && patch.name.trim()) clean.name = patch.name.trim()
+    if (typeof patch?.icon === 'string') clean.icon = patch.icon
+    if (typeof patch?.color === 'string') clean.color = patch.color
+    if (typeof patch?.defaultName === 'boolean') clean.defaultName = patch.defaultName
+    store.set('profiles', store.get('profiles').map((p) => (p.id === id ? { ...p, ...clean } : p)))
   })
 
   ipcMain.handle('profile:delete', (_e, id: string) => {
@@ -532,10 +569,10 @@ function registerIpc(): void {
 
   ipcMain.handle('service:add', (_e, profileId: string, catalogId: string) => {
     const entry = getCatalogEntry(catalogId)
-    if (!entry) throw new Error('Servicio no encontrado en el catálogo')
+    if (!entry) throw new Error(tr('err.serviceNotFound'))
     const profiles = store.get('profiles')
     const profile = profiles.find((p) => p.id === profileId)
-    if (!profile) throw new Error('Perfil no encontrado')
+    if (!profile) throw new Error(tr('err.profileNotFound'))
     const instance: ServiceInstance = {
       instanceId: nanoid(10),
       catalogId,
@@ -594,7 +631,8 @@ function registerIpc(): void {
     mainWindow?.webContents.send('service:data-cleared', instanceId, homeUrl)
   })
 
-  ipcMain.handle('webview:register-partition', (_e, profileId: string, instanceId: string) => {
+  ipcMain.handle('webview:register-partition', async (_e, profileId: string, instanceId: string) => {
+    await startupCleanupDone
     configurePartition(partitionFor(profileId, instanceId), profileId, instanceId)
     return partitionFor(profileId, instanceId)
   })
@@ -604,7 +642,8 @@ function registerIpc(): void {
   })
 
   // --- Vistas nativas (WebContentsView) para servicios que bloquean <webview> (Gmail, Outlook) ---
-  ipcMain.handle('nativeview:create', (_e, profileId: string, instanceId: string, url: string) => {
+  ipcMain.handle('nativeview:create', async (_e, profileId: string, instanceId: string, url: string) => {
+    await startupCleanupDone
     if (!mainWindow) return
     const partition = partitionFor(profileId, instanceId)
     configurePartition(partition, profileId, instanceId)
@@ -662,7 +701,7 @@ function registerIpc(): void {
   ipcMain.handle('app:export-config', async () => {
     if (!mainWindow) return null
     const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
-      title: 'Exportar configuración de Socialite',
+      title: tr('dialog.export.title'),
       defaultPath: 'socialite-backup.json',
       filters: [{ name: 'JSON', extensions: ['json'] }]
     })
@@ -675,7 +714,7 @@ function registerIpc(): void {
   ipcMain.handle('app:import-config', async () => {
     if (!mainWindow) return false
     const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
-      title: 'Importar configuración de Socialite',
+      title: tr('dialog.import.title'),
       filters: [{ name: 'JSON', extensions: ['json'] }],
       properties: ['openFile']
     })
@@ -683,7 +722,7 @@ function registerIpc(): void {
     const fs = await import('fs/promises')
     const raw = await fs.readFile(filePaths[0], 'utf-8')
     const parsed = JSON.parse(raw) as AppState
-    if (!parsed.profiles || !parsed.settings) throw new Error('Archivo inválido')
+    if (!parsed.profiles || !parsed.settings) throw new Error(tr('err.invalidFile'))
     store.set('profiles', parsed.profiles)
     // Una copia de seguridad es un archivo ajeno: solo se aceptan ajustes válidos y el
     // navegador externo no se importa nunca (acaba ejecutándose).
@@ -702,21 +741,33 @@ function registerIpc(): void {
     return true
   })
 
+  // --- Almacenamiento y caché ---
+  ipcMain.handle('storage:usage', () => getStorageUsage())
+  ipcMain.handle('storage:clear', async (_e, target?: { profileId: string; instanceId: string }) => {
+    if (target === undefined) {
+      await clearCaches(partitionSessions.values())
+      return
+    }
+    // Una red concreta: solo si existe de verdad (no se crean sesiones con nombres arbitrarios).
+    const exists = store.get('profiles').some((p) => p.id === target?.profileId && p.services.some((s) => s.instanceId === target?.instanceId))
+    if (exists) await clearCaches([], { partition: partitionFor(target.profileId, target.instanceId) })
+  })
+
   ipcMain.handle('catalog:get', () => CATALOG)
   ipcMain.handle('icons:get-all', () => getAllServiceIcons())
 
   // --- Sitios personalizados (redes/páginas que no están en el catálogo curado) ---
   ipcMain.handle('customService:add', async (_e, data: { name: string; url: string }) => {
     const name = data.name.trim()
-    if (!name) throw new Error('Ponle un nombre al sitio')
+    if (!name) throw new Error(tr('err.nameRequired'))
     const rawUrl = data.url.trim()
-    if (!rawUrl) throw new Error('Ponle una URL al sitio')
+    if (!rawUrl) throw new Error(tr('err.urlRequired'))
     const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
     let domain: string
     try {
       domain = new URL(url).hostname
     } catch {
-      throw new Error('Esa URL no parece válida')
+      throw new Error(tr('err.urlInvalid'))
     }
     // Un color estable a partir del dominio, para que cada sitio personalizado se vea
     // distinto sin tener que pedirle uno al usuario (mantiene el formulario simple).
@@ -768,7 +819,7 @@ function registerIpc(): void {
   ipcMain.handle('extensions:add-unpacked', async () => {
     if (!mainWindow) return null
     const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
-      title: 'Cargar extensión descomprimida (formato Chrome)',
+      title: tr('dialog.loadExt.title'),
       properties: ['openDirectory']
     })
     if (canceled || filePaths.length === 0) return null
@@ -780,8 +831,8 @@ function registerIpc(): void {
   ipcMain.handle('extensions:add-xpi', async () => {
     if (!mainWindow) return null
     const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
-      title: 'Cargar extensión de Firefox (.xpi)',
-      filters: [{ name: 'Extensión de Firefox', extensions: ['xpi', 'zip'] }],
+      title: tr('dialog.loadXpi.title'),
+      filters: [{ name: tr('dialog.loadXpi.filter'), extensions: ['xpi', 'zip'] }],
       properties: ['openFile']
     })
     if (canceled || filePaths.length === 0) return null
@@ -807,7 +858,7 @@ function registerIpc(): void {
   ipcMain.handle('browser:pick-custom', async () => {
     if (!mainWindow) return null
     const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
-      title: 'Selecciona el ejecutable de tu navegador',
+      title: tr('dialog.pickBrowser.title'),
       properties: ['openFile']
     })
     if (canceled || filePaths.length === 0) return null
@@ -844,11 +895,25 @@ if (!gotSingleInstanceLock) {
   app.quit()
 } else {
   writeOwnPidFile()
+  installCrashLogging()
   app.on('second-instance', () => showWindow('second-instance'))
 
   app.whenReady().then(() => {
     app.userAgentFallback = sanitizedUserAgent()
+    // Sin esto, en Windows las notificaciones salen con otro nombre y no se pueden activar al pulsarlas.
+    if (process.platform === 'win32') app.setAppUserModelId('com.socialite.app')
     ensureActiveProfile()
+    // Limpieza de caché y de restos de redes borradas, en paralelo a abrir la ventana. Las
+    // redes esperan a que acabe (máx. 8 s) antes de abrir su sesión.
+    let cleanupRunning = true
+    startupCleanupDone = Promise.race([
+      startupCleanup(getSettings().cacheLimitMB, store.get('profiles'), BROWSER_TAB_INSTANCE_ID, () => cleanupRunning).catch((err) =>
+        console.warn('[Socialite] limpieza de caché:', err)
+      ),
+      new Promise((resolve) => setTimeout(resolve, 8000))
+    ]).then(() => {
+      cleanupRunning = false
+    })
     applyLoginItemSettings()
     createWindow()
     createTray()
