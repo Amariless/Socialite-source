@@ -1,6 +1,6 @@
 {
   "name": "socialite",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Socialite — todas tus redes sociales, en una sola app nativa, organizadas por perfiles.",
   "main": "./out/main/index.js",
   "author": "Amariles <179225926+Amariless@users.noreply.github.com>",
@@ -13,12 +13,12 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "postinstall": "electron-builder install-app-deps",
     "dist:linux": "npm run build && electron-builder --linux",
     "dist:win": "npm run build && electron-builder --win",
     "dist:all": "npm run build && electron-builder --linux --win",
     "release:linux": "electron-vite build && electron-builder --linux --publish always",
-    "release:win": "electron-vite build && electron-builder --win --publish always"
+    "release:win": "electron-vite build && electron-builder --win --publish always",
+    "test": "vitest run"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
@@ -41,6 +41,7 @@
     "simple-icons": "^16.29.0",
     "typescript": "^5.7.2",
     "vite": "^5.4.11",
+    "vitest": "^2.1.9",
     "zustand": "^5.0.2"
   },
   "build": {
