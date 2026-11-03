@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { resolveLang, translate, type Lang, type TKey } from '../../shared/i18n'
 import type { Profile } from '../../shared/types'
+import { profileLabelFor } from '../../shared/profileLabel'
 import { useStore } from '../state/store'
 
 export type TFn = (key: TKey, params?: Record<string, string | number>) => string
@@ -21,7 +22,7 @@ export function useT(): TFn {
 
 // Nombre que se ve de un perfil: el "Personal" por defecto sigue el idioma de la interfaz.
 export function profileLabel(profile: Pick<Profile, 'name' | 'defaultName'>, t: TFn): string {
-  return profile.defaultName ? t('profile.default') : profile.name
+  return profileLabelFor(profile, t)
 }
 
 // Para código fuera de componentes (el store, callbacks).

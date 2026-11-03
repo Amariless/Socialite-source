@@ -3,6 +3,7 @@ import type { Session } from 'electron'
 import { readdir, rm, stat } from 'fs/promises'
 import { join } from 'path'
 import type { StorageUsage } from '../shared/types'
+import { expectedDirNames, isOrphanDirName } from './partitionNames'
 
 // Lo que Chromium guarda por cada sesión (cada red de cada perfil es una "partición"). Todo
 // esto se regenera solo; lo que mantiene el inicio de sesión (Cookies, Local Storage,
@@ -114,21 +115,6 @@ export async function clearCaches(openSessions: Iterable<Session>, target?: { pa
   }
 }
 
-// Nombre de carpeta que Chromium da a una partición: en minúsculas, y solo con letras,
-// números y guion bajo. Se guardan las dos variantes por si un guion ('-' de un id) se
-// guarda como '_' en disco.
-function expectedDirNames(profiles: { id: string; services: { instanceId: string }[] }[], browserInstanceId: string): Set<string> {
-  const names = new Set<string>()
-  for (const p of profiles) {
-    for (const instanceId of [...p.services.map((s) => s.instanceId), browserInstanceId]) {
-      const raw = `${p.id}__${instanceId}`.toLowerCase()
-      names.add(raw)
-      names.add(raw.replace(/-/g, '_'))
-    }
-  }
-  return names
-}
-
 export interface StartupCleanupResult {
   trimmed: number
   orphans: number
@@ -153,7 +139,7 @@ export async function startupCleanup(
   for (const name of await listDirs(root)) {
     if (!shouldContinue()) break
     const dir = join(root, name)
-    if (profiles.length > 0 && /^[a-z0-9_-]+$/.test(name) && !expected.has(name)) {
+    if (profiles.length > 0 && isOrphanDirName(name, expected)) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined)
       result.orphans++
       continue
