@@ -1,72 +1,168 @@
-import { useCallback, useEffect, useState } from 'react'
-import { X, Settings2, Users, BellRing, Puzzle, ShieldCheck, HardDrive, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { X, Search, LogOut, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw, Globe } from 'lucide-react'
 import { useStore } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import Switch, { SwitchLabelContext } from './Switch'
 import ProfileModal from './ProfileModal'
 import DetectExtensionsModal from './DetectExtensionsModal'
 import type { DarkMode, DetectedBrowser, InstalledExtension, Profile, StorageUsage, UpdateStatus } from '../../shared/types'
+import { SEARCH_ENGINES, ZOOM_STEPS, isValidSearchTemplate, type SearchEngineId } from '../../shared/browser'
 import { LANGUAGES, type LangSetting, type TKey } from '../../shared/i18n'
 import { useLang, useT, profileLabel } from '../lib/i18n'
 import { formatBytes } from '../lib/format'
 import { ProfileIcon } from '../profileIcons'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import { useFocusTrap } from '../hooks/useFocusTrap'
+import ServiceIcon from './ServiceIcon'
+import { SETTINGS_INDEX, SETTINGS_TAB_LABEL, findSettings, type SettingRef, type SettingsTab } from '../lib/settingsIndex'
 
-type Tab = 'general' | 'profiles' | 'notifications' | 'extensions' | 'privacy' | 'storage' | 'about'
-
-const TABS: { id: Tab; label: TKey; icon: typeof Settings2 }[] = [
-  { id: 'general', label: 'set.tab.general', icon: Settings2 },
-  { id: 'profiles', label: 'set.tab.profiles', icon: Users },
-  { id: 'notifications', label: 'set.tab.notifications', icon: BellRing },
-  { id: 'extensions', label: 'set.tab.extensions', icon: Puzzle },
-  { id: 'privacy', label: 'set.tab.privacy', icon: ShieldCheck },
-  { id: 'storage', label: 'set.tab.storage', icon: HardDrive },
-  { id: 'about', label: 'set.tab.about', icon: Info }
+const TABS: { id: SettingsTab; icon: typeof Settings2 }[] = [
+  { id: 'general', icon: Settings2 },
+  { id: 'profiles', icon: Users },
+  { id: 'notifications', icon: BellRing },
+  { id: 'browser', icon: Globe },
+  { id: 'extensions', icon: Puzzle },
+  { id: 'privacy', icon: ShieldCheck },
+  { id: 'about', icon: Info }
 ]
 
-export default function SettingsModal({ onClose }: { onClose: () => void }): JSX.Element {
+const wantedTab = (wanted: string | null): SettingsTab | null => TABS.find((x) => x.id === wanted)?.id ?? null
+
+// Los ajustes ocupan todo el sitio del contenido; el riel, la lista de redes y las
+// pestañas siguen a mano, y elegir cualquiera de ellos los cierra.
+export default function SettingsView({ onClose }: { onClose: () => void }): JSX.Element {
   useEscapeClose(onClose)
   const t = useT()
-  const trapRef = useFocusTrap<HTMLDivElement>()
-  const [tab, setTab] = useState<Tab>('general')
+  const ref = useRef<HTMLDivElement>(null)
+  const wanted = useStore((s) => s.settingsTab)
+  const target = useStore((s) => s.settingsTarget)
+  const [tab, setTab] = useState<SettingsTab>(() => wantedTab(wanted) ?? 'general')
+  const [query, setQuery] = useState('')
+  const results = findSettings(t, query)
+
+  // Lo tapado no se puede alcanzar con el teclado, y el foco no se queda en una web.
+  useEffect(() => {
+    const covered = document.querySelector('.main-area')
+    const previous = document.activeElement as HTMLElement | null
+    covered?.setAttribute('inert', '')
+    ref.current?.focus()
+    return () => {
+      covered?.removeAttribute('inert')
+      previous?.focus?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    const next = wantedTab(wanted)
+    if (next) setTab(next)
+  }, [wanted, target])
+
+  // Al llegar desde una búsqueda, se lleva a la vista la fila pedida y se marca un momento.
+  useEffect(() => {
+    if (!target) return
+    const row = ref.current?.querySelector<HTMLElement>(`[data-setting="${target}"]`)
+    if (!row) return
+    // Una fila se centra; una sección entera se lleva arriba para que se vea desde su
+    // título. Si crece mientras llegan sus datos (el almacenamiento), se recoloca.
+    const block = row.classList.contains('settings-section') ? 'start' : 'center'
+    const resize = new ResizeObserver(() => row.scrollIntoView({ block }))
+    resize.observe(row)
+    row.classList.add('found')
+    const timer = setTimeout(() => {
+      row.classList.remove('found')
+      useStore.setState({ settingsTarget: null })
+    }, 1600)
+    return () => {
+      clearTimeout(timer)
+      resize.disconnect()
+      row.classList.remove('found')
+    }
+  }, [tab, target])
+
+  function show(item: SettingRef): void {
+    setQuery('')
+    setTab(item.tab)
+    useStore.setState({ settingsTab: item.tab, settingsTarget: item.label })
+  }
 
   return (
-    <div className="modal-overlay" onMouseDown={onClose}>
-      <div ref={trapRef} className="modal-card" style={{ width: 800 }} role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2 id="settings-title">{t('set.title')}</h2>
-          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label={t('common.close')}>
-            <X size={16} />
-          </button>
-        </div>
-        <div className="settings-layout">
-          <div className="settings-nav" role="tablist" aria-orientation="vertical">
-            {TABS.map((item) => (
-              <button key={item.id} role="tab" aria-selected={tab === item.id} className={`settings-nav-btn${tab === item.id ? ' active' : ''}`} onClick={() => setTab(item.id)}>
-                <item.icon size={15} />
-                {t(item.label)}
+    <div ref={ref} className="settings-view" role="region" aria-labelledby="settings-title" tabIndex={-1}>
+      <div className="settings-nav">
+        <h2 id="settings-title">{t('set.title')}</h2>
+        <label className="settings-search">
+          <Search size={14} />
+          <input
+            spellCheck={false}
+            aria-label={t('set.find')}
+            placeholder={t('set.find')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && results[0]) show(results[0])
+              // El primer Escape borra la búsqueda; el siguiente cierra los ajustes.
+              if (e.key === 'Escape' && query) {
+                e.stopPropagation()
+                setQuery('')
+              }
+            }}
+          />
+        </label>
+        {query.trim() ? (
+          <div className="settings-results">
+            {results.length === 0 && <p className="settings-row-desc">{t('set.find.none')}</p>}
+            {results.map((item) => (
+              <button key={item.label} className="settings-result" onClick={() => show(item)}>
+                <span>{t(item.label)}</span>
+                <small>{t(SETTINGS_TAB_LABEL[item.tab])}</small>
               </button>
             ))}
           </div>
-          <div className="settings-panel" role="tabpanel">
-            {tab === 'general' && <GeneralTab />}
-            {tab === 'profiles' && <ProfilesTab />}
-            {tab === 'notifications' && <NotificationsTab />}
-            {tab === 'extensions' && <ExtensionsTab />}
-            {tab === 'privacy' && <PrivacyTab />}
-            {tab === 'storage' && <StorageSection />}
-            {tab === 'about' && <AboutTab />}
+        ) : (
+          <div className="settings-tabs" role="tablist" aria-orientation="vertical">
+            {TABS.map((item) => (
+              <button
+                key={item.id}
+                role="tab"
+                aria-selected={tab === item.id}
+                className={`settings-nav-btn${tab === item.id ? ' active' : ''}`}
+                onClick={() => {
+                  setTab(item.id)
+                  useStore.setState({ settingsTab: item.id, settingsTarget: null })
+                }}
+              >
+                <item.icon size={15} />
+                {t(SETTINGS_TAB_LABEL[item.id])}
+              </button>
+            ))}
           </div>
+        )}
+      </div>
+      <div key={tab} className="settings-panel" role="tabpanel">
+        <div className="settings-column">
+          {tab === 'general' && <GeneralTab />}
+          {tab === 'profiles' && <ProfilesTab />}
+          {tab === 'notifications' && <NotificationsTab />}
+          {tab === 'browser' && <BrowserSettingsTab />}
+          {tab === 'extensions' && <ExtensionsTab />}
+          {tab === 'privacy' && <PrivacyTab />}
+          {tab === 'about' && <AboutTab />}
         </div>
       </div>
+      <button className="toolbar-icon-btn settings-close" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}>
+        <X size={16} />
+      </button>
     </div>
   )
 }
 
+// La clave de traducción de una fila, para que la búsqueda pueda dar con ella.
+function useSettingKey(label: string): string | undefined {
+  const t = useT()
+  return SETTINGS_INDEX.find((s) => t(s.label) === label)?.label
+}
+
 function Row({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }): JSX.Element {
   return (
-    <div className="settings-row">
+    <div className="settings-row" data-setting={useSettingKey(label)}>
       <div>
         <div className="settings-row-label">{label}</div>
         {desc && <div className="settings-row-desc">{desc}</div>}
@@ -124,19 +220,6 @@ function GeneralTab(): JSX.Element {
           <option value={30}>{t('set.hibernate.after', { n: 30 })}</option>
           <option value={60}>{t('set.hibernate.1h')}</option>
           <option value={120}>{t('set.hibernate.2h')}</option>
-        </select>
-      </Row>
-
-      <Row label={t('set.browserDark')} desc={t('set.browserDark.desc')}>
-        <select
-          className="text-input"
-          aria-label={t('set.browserDark')}
-          value={settings.browserDarkMode ?? 'off'}
-          onChange={(e) => update({ browserDarkMode: e.target.value as DarkMode })}
-        >
-          <option value="off">{t('set.dark.off')}</option>
-          <option value="auto">{t('set.dark.auto')}</option>
-          <option value="force">{t('set.dark.force')}</option>
         </select>
       </Row>
 
@@ -443,6 +526,134 @@ function ExtensionsTab(): JSX.Element {
   )
 }
 
+function BrowserSettingsTab(): JSX.Element {
+  const t = useT()
+  const settings = useStore((s) => s.state.settings)
+  const confirmAction = useStore((s) => s.confirmAction)
+  const [customUrl, setCustomUrl] = useState(settings.customSearchUrl)
+  const [note, setNote] = useState<string | null>(null)
+  const update = (patch: Partial<typeof settings>): Promise<void> => window.socialite.updateSettings(patch)
+  const customInvalid = customUrl.trim() !== '' && !isValidSearchTemplate(customUrl.trim())
+
+  function commitCustom(): void {
+    const value = customUrl.trim()
+    if (value === settings.customSearchUrl) return
+    if (value === '' || isValidSearchTemplate(value)) void update({ customSearchUrl: value })
+  }
+
+  async function wipe(kind: 'history' | 'cookies'): Promise<void> {
+    const ok = await confirmAction({
+      title: t(kind === 'history' ? 'set.data.history' : 'set.data.cookies'),
+      message: t(kind === 'history' ? 'set.data.history.confirm' : 'set.data.cookies.confirm'),
+      confirmLabel: t('common.clear'),
+      danger: true
+    })
+    if (!ok) return
+    if (kind === 'history') await window.socialite.clearHistory(null, 0)
+    else await window.socialite.clearBrowserSiteData()
+    setNote(t('set.data.done'))
+    setTimeout(() => setNote(null), 3000)
+  }
+
+  return (
+    <div>
+      <h3>{t('set.browser.title')}</h3>
+      <p className="section-desc">{t('set.browser.desc')}</p>
+
+      <Row label={t('set.zoom')} desc={t('set.zoom.desc')}>
+        <select aria-label={t('set.zoom')} value={settings.defaultZoom} onChange={(e) => update({ defaultZoom: Number(e.target.value) })}>
+          {ZOOM_STEPS.filter((z) => z >= 0.5 && z <= 2).map((z) => (
+            <option key={z} value={z}>
+              {Math.round(z * 100)}%
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label={t('set.search')}>
+        <select aria-label={t('set.search')} value={settings.searchEngine} onChange={(e) => update({ searchEngine: e.target.value as SearchEngineId })}>
+          {SEARCH_ENGINES.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+          <option value="custom">{t('set.search.custom')}</option>
+        </select>
+      </Row>
+      {settings.searchEngine === 'custom' && (
+        <Row label={t('set.search.customUrl')} desc={customInvalid ? t('set.search.customUrl.bad') : t('set.search.customUrl.desc')}>
+          <input
+            className="text-input"
+            style={{ width: 260 }}
+            aria-label={t('set.search.customUrl')}
+            aria-invalid={customInvalid}
+            placeholder="https://example.com/search?q=%s"
+            value={customUrl}
+            onChange={(e) => setCustomUrl(e.target.value)}
+            onBlur={commitCustom}
+            onKeyDown={(e) => e.key === 'Enter' && commitCustom()}
+          />
+        </Row>
+      )}
+      <Row label={t('set.search.suggest')} desc={t('set.search.suggest.desc')}>
+        <Switch on={settings.searchSuggestions} onChange={(v) => update({ searchSuggestions: v })} />
+      </Row>
+      <Row label={t('set.bmBar')}>
+        <Switch on={settings.showBookmarksBar} onChange={(v) => update({ showBookmarksBar: v })} />
+      </Row>
+      <Row label={t('set.history.save')}>
+        <Switch on={settings.saveHistory} onChange={(v) => update({ saveHistory: v })} />
+      </Row>
+      <Row label={t('set.startup')}>
+        <select aria-label={t('set.startup')} value={settings.startupTabs} onChange={(e) => update({ startupTabs: e.target.value as typeof settings.startupTabs })}>
+          <option value="blank">{t('set.startup.blank')}</option>
+          <option value="restore">{t('set.startup.restore')}</option>
+        </select>
+      </Row>
+      <Row label={t('set.browserDark')} desc={t('set.browserDark.desc')}>
+        <select className="text-input" aria-label={t('set.browserDark')} value={settings.browserDarkMode ?? 'off'} onChange={(e) => update({ browserDarkMode: e.target.value as DarkMode })}>
+          <option value="off">{t('set.dark.off')}</option>
+          <option value="auto">{t('set.dark.auto')}</option>
+          <option value="force">{t('set.dark.force')}</option>
+        </select>
+      </Row>
+
+      <h3 style={{ marginTop: 24 }}>{t('set.downloads')}</h3>
+      <Row label={t('set.downloads.ask')}>
+        <Switch on={settings.askDownloadLocation} onChange={(v) => update({ askDownloadLocation: v })} />
+      </Row>
+      <Row label={t('set.downloads.folder')} desc={settings.downloadFolder || t('set.downloads.default')}>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-secondary" onClick={() => void window.socialite.pickDownloadFolder()}>
+            <FolderInput size={14} /> {t('set.downloads.choose')}
+          </button>
+          {settings.downloadFolder && (
+            <button className="btn btn-secondary" onClick={() => void update({ downloadFolder: '' })}>
+              {t('common.reset')}
+            </button>
+          )}
+        </div>
+      </Row>
+
+      <h3 style={{ marginTop: 24 }}>{t('set.data')}</h3>
+      <Row label={t('set.data.history')}>
+        <button className="btn btn-secondary" onClick={() => void wipe('history')}>
+          <Trash2 size={14} /> {t('common.clear')}
+        </button>
+      </Row>
+      <Row label={t('set.data.cookies')} desc={t('set.data.cookies.desc')}>
+        <button className="btn btn-secondary" onClick={() => void wipe('cookies')}>
+          <Trash2 size={14} /> {t('common.clear')}
+        </button>
+      </Row>
+      {note && (
+        <p className="section-desc" role="status">
+          {note}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function PrivacyTab(): JSX.Element {
   const t = useT()
   const settings = useStore((s) => s.state.settings)
@@ -456,11 +667,62 @@ function PrivacyTab(): JSX.Element {
         <Switch on={settings.blockTrackers} onChange={(v) => window.socialite.updateSettings({ blockTrackers: v })} />
       </Row>
 
-      <Row label={t('set.privacy.session')} desc={t('set.privacy.session.desc')}>
-        <span />
-      </Row>
-
+      <SessionsSection />
+      <StorageSection />
     </div>
+  )
+}
+
+function SessionsSection(): JSX.Element {
+  const t = useT()
+  const profiles = useStore((s) => s.state.profiles)
+  const confirmAction = useStore((s) => s.confirmAction)
+  const [note, setNote] = useState<string | null>(null)
+  const withServices = profiles.filter((p) => p.services.length > 0)
+
+  async function signOut(profile: Profile, instanceId: string, name: string, url: string): Promise<void> {
+    const ok = await confirmAction({ title: t('sb.logoutTitle', { name }), message: t('sb.logoutMsg'), confirmLabel: t('sb.logoutConfirm'), danger: true })
+    if (!ok) return
+    await window.socialite.clearServiceData(profile.id, instanceId, url)
+    setNote(t('set.privacy.session.done', { name }))
+  }
+
+  return (
+    <section className="settings-section" data-setting="set.privacy.session">
+      <h3>{t('set.privacy.session')}</h3>
+      <p className="section-desc">{withServices.length > 0 ? t('set.privacy.session.desc') : t('set.privacy.session.none')}</p>
+      {withServices.map((profile) => (
+        <div key={profile.id}>
+          {profiles.length > 1 && (
+            <div className="settings-group">
+              <ProfileIcon name={profile.icon} size={13} color={profile.color} />
+              {profileLabel(profile, t)}
+            </div>
+          )}
+          {[...profile.services]
+            .sort((a, b) => a.order - b.order)
+            .map((instance) => {
+              const entry = getCatalogEntry(instance.catalogId)
+              if (!entry) return null
+              const name = instance.customName || entry.name
+              return (
+                <div className="session-row" key={instance.instanceId}>
+                  <ServiceIcon service={entry} size={22} radius={7} />
+                  <span className="settings-row-label">{name}</span>
+                  <button className="btn btn-secondary" onClick={() => void signOut(profile, instance.instanceId, name, entry.url)}>
+                    <LogOut size={14} /> {t('set.privacy.session.close')}
+                  </button>
+                </div>
+              )
+            })}
+        </div>
+      ))}
+      {note && (
+        <p className="section-desc" role="status">
+          {note}
+        </p>
+      )}
+    </section>
   )
 }
 
@@ -511,7 +773,7 @@ function StorageSection(): JSX.Element {
   const total = usage?.total || 1
 
   return (
-    <div>
+    <section className="settings-section" data-setting="set.storage.title">
       <h3>{t('set.storage.title')}</h3>
       <p className="section-desc">{t('set.storage.desc')}</p>
 
@@ -566,7 +828,7 @@ function StorageSection(): JSX.Element {
           ))}
         </select>
       </Row>
-    </div>
+    </section>
   )
 }
 
@@ -592,6 +854,7 @@ function AboutTab(): JSX.Element {
         </div>
         <UpdateAction status={status} />
       </div>
+      {window.socialite.platform === 'linux' && <p className="update-hint selectable">{t('update.cliHint', { command: 'socialite --update' })}</p>}
 
       <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
         {t('set.about.text')}
@@ -615,7 +878,9 @@ function UpdateMessage({ status }: { status: UpdateStatus }): JSX.Element {
     case 'downloading':
       return <span>{t('update.downloading', { version: status.version, percent: status.percent })}</span>
     case 'downloaded':
-      return <span>{t('update.downloaded', { version: status.version })}</span>
+      return <span>{status.problem ?? t('update.downloaded', { version: status.version })}</span>
+    case 'installing':
+      return <span>{t('update.installing', { version: status.version })}</span>
     case 'unsupported':
       return <span>{status.reason}</span>
     case 'error':
@@ -641,7 +906,7 @@ function UpdateAction({ status }: { status: UpdateStatus }): JSX.Element | null 
       </button>
     )
   }
-  if (status.state === 'checking' || status.state === 'downloading' || status.state === 'unsupported') return null
+  if (status.state === 'checking' || status.state === 'downloading' || status.state === 'installing' || status.state === 'unsupported') return null
   return (
     <button className="btn btn-secondary" onClick={() => window.socialite.checkForUpdates()}>
       <RefreshCw size={14} /> {t('update.check')}

@@ -6,6 +6,7 @@ import ProfileModal from './ProfileModal'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import { ProfileIcon } from '../profileIcons'
 import { useT, profileLabel } from '../lib/i18n'
+import { isDarkColor } from '../../shared/browser'
 
 export default function ProfileRail(): JSX.Element {
   const t = useT()
@@ -14,6 +15,7 @@ export default function ProfileRail(): JSX.Element {
   const unread = useStore((s) => s.unread)
   const setActiveInstance = useStore((s) => s.setActiveInstance)
   const openSettings = useStore((s) => s.openSettings)
+  const settingsOpen = useStore((s) => s.settingsOpen)
   const setContextMenuOpen = useStore((s) => s.setContextMenuOpen)
   const confirmAction = useStore((s) => s.confirmAction)
   const [editing, setEditing] = useState<Profile | 'new' | null>(null)
@@ -33,10 +35,15 @@ export default function ProfileRail(): JSX.Element {
   }, [profiles, unread])
 
   async function selectProfile(p: Profile): Promise<void> {
+    const { state } = useStore.getState()
+    // Pulsar el perfil en el que ya estás lleva a su inicio.
+    if (p.id === state.settings.activeProfileId) return setActiveInstance(null)
     await window.socialite.setActiveProfile(p.id)
-    // Al entrar a un perfil no se abre ninguna red sola: se queda la pantalla de "elige
-    // una red", igual que al arrancar la app.
-    setActiveInstance(null)
+    // Al volver a un perfil se recupera la red en la que estabas, solo si sigue cargada:
+    // cambiar de perfil no pone a cargar nada por su cuenta.
+    const { recentInstances, everOpened } = useStore.getState()
+    const mine = new Set(p.services.map((x) => x.instanceId))
+    setActiveInstance(recentInstances.find((id) => mine.has(id) && everOpened.has(id)) ?? null)
   }
 
   function menuItems(p: Profile): ContextMenuItem[] {
@@ -70,10 +77,8 @@ export default function ProfileRail(): JSX.Element {
           <button
             key={p.id}
             className={`profile-avatar${active ? ' active' : ''}`}
-            style={{
-              background: active ? `${p.color}2e` : `${p.color}1a`,
-              borderColor: active ? p.color : 'transparent'
-            }}
+            // El color es el del perfil: relleno en el activo, tenue en los demás.
+            style={{ '--avatar': p.color } as React.CSSProperties}
             title={profileLabel(p, t)}
             aria-label={count > 0 ? t('rail.profileUnreadAria', { name: profileLabel(p, t), count }) : t('rail.profileAria', { name: profileLabel(p, t) })}
             aria-pressed={active}
@@ -84,7 +89,7 @@ export default function ProfileRail(): JSX.Element {
               setMenu({ x: e.clientX, y: e.clientY, profile: p })
             }}
           >
-            <ProfileIcon name={p.icon} size={19} color={p.color} />
+            <ProfileIcon name={p.icon} size={19} color={active ? (isDarkColor(p.color) ? '#fff' : '#16171a') : p.color} />
             {count > 0 && <span className="unread-dot">{count > 99 ? '99+' : count}</span>}
           </button>
         )
@@ -96,7 +101,7 @@ export default function ProfileRail(): JSX.Element {
 
       <div className="rail-spacer" />
 
-      <button className="rail-btn" title={t('rail.settings')} aria-label={t('rail.settings')} onClick={() => openSettings(true)}>
+      <button className={`rail-btn${settingsOpen ? ' active' : ''}`} title={t('rail.settings')} aria-label={t('rail.settings')} aria-pressed={settingsOpen} onClick={() => openSettings(!settingsOpen)}>
         <Settings size={18} />
       </button>
 

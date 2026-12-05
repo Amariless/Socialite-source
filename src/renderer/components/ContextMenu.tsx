@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Check } from 'lucide-react'
+import { useStore } from '../state/store'
 
 export interface ContextMenuItem {
   label: string
@@ -12,6 +13,10 @@ export interface ContextMenuItem {
   checked?: boolean
   // Línea separadora antes de este elemento.
   separatorBefore?: boolean
+}
+
+function viewSignature(s: ReturnType<typeof useStore.getState>): string {
+  return [s.mainView, s.activeInstanceId, s.activeBrowserTabId, s.state.settings.activeProfileId, s.settingsOpen, s.addServiceOpen, s.commandPaletteOpen, s.panel, s.confirmRequest !== null].join('|')
 }
 
 export default function ContextMenu({
@@ -53,6 +58,23 @@ export default function ContextMenu({
   useEffect(() => {
     ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[focused]?.focus()
   }, [focused])
+
+  // El menú pertenece a lo que había debajo al abrirlo: si la vista cambia sin pasar por
+  // él (un atajo, un aviso, otra ventana), se cierra en vez de quedarse flotando.
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    const close = (): void => closeRef.current()
+    const initial = viewSignature(useStore.getState())
+    const unsubscribe = useStore.subscribe((s) => viewSignature(s) !== initial && close())
+    window.addEventListener('blur', close)
+    window.addEventListener('resize', close)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('blur', close)
+      window.removeEventListener('resize', close)
+    }
+  }, [])
 
   const clampedX = Math.max(8, Math.min(x, window.innerWidth - 250))
   const clampedY = Math.max(8, Math.min(y, window.innerHeight - items.length * 38 - 24))

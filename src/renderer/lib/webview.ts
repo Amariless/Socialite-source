@@ -12,6 +12,11 @@ export function visibleWebview(): Electron.WebviewTag | null {
   return null
 }
 
+// Permite que las páginas pidan abrir pestañas (window.open, target=_blank). Va como texto:
+// con `allowpopups={true}` React no llega a escribir el atributo en el <webview> y esos
+// enlaces no hacían nada.
+export const ALLOW_POPUPS = { allowpopups: 'true' } as object
+
 let lastNav = 0
 
 // Atrás/adelante en el historial de lo que se está viendo. Lo disparan Alt+←/→, los

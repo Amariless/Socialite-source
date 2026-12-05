@@ -16,8 +16,13 @@ Facebook, WhatsApp, Instagram, Outlook, TikTok y X bloquean explícitamente que 
 - **Notificaciones nativas del sistema operativo**, con interruptor maestro, por perfil y por red individual, además de un horario de "No molestar".
 - **Extensiones de navegador**: detecta e importa automáticamente extensiones ya instaladas en Chrome/Edge/Brave/Chromium/Firefox (bloqueadores de anuncios, etc.), o permite cargar una carpeta descomprimida / un `.xpi` manualmente.
 - **Seis idiomas**: español, inglés, portugués, francés, alemán e italiano. Sigue el idioma del sistema o se elige en Ajustes → General; cambia al instante.
-- **Almacenamiento bajo control**: Ajustes → Privacidad muestra cuánto ocupan la caché, el código compilado y los datos sin conexión, con un botón para limpiarlos (también por red desde su menú) y un límite automático al arrancar. Las sesiones iniciadas no se tocan.
-- **Bloqueo de rastreadores integrado** (sin necesidad de ninguna extensión) y bandeja del sistema, contador de no leídos en el icono de la app, inicio automático con el sistema (también en Linux, arranca en la bandeja), la ventana recuerda su tamaño y posición, exportar/importar toda la configuración, paleta de comandos (`Ctrl+K`) para saltar entre redes al instante, modo oscuro por red, hibernación de redes sin usar, modo concentración, actualizaciones desde GitHub, y más.
+- **Almacenamiento bajo control**: Ajustes → Privacidad y datos muestra cuánto ocupan la caché, el código compilado y los datos sin conexión, con un botón para limpiarlos (también por red desde su menú) y un límite automático al arrancar. Las sesiones iniciadas no se tocan.
+- **Navegador integrado**: pestañas (ancladas, silenciables, reordenables, privadas con `Ctrl+Shift+N`, con lista y búsqueda en `Ctrl+Shift+A` cuando son muchas), marcadores con barra e importar/exportar HTML, historial por perfil, sugerencias que cambian mientras escribes (marcadores, historial y las del buscador), buscador a elegir (Google, DuckDuckGo, Bing, Brave, Yahoo, Ecosia, Startpage o uno propio), pestaña nueva con accesos fijados, reloj y fondo a elegir (color o tu imagen), descargas con progreso, buscar en la página, imprimir y restaurar las últimas pestañas al abrir. Si una página no carga, dice por qué y deja reintentar o buscar. Cada perfil tiene sus propias pestañas. Todo se ajusta en Ajustes → Navegador.
+- **Zoom** en redes y páginas con `Ctrl` + rueda del ratón o `Ctrl` `+` / `-` / `0`, con indicador en la barra; se recuerda por sitio (navegador) y por red.
+- **Inicio con lo pendiente**: los mensajes sin leer de todos los perfiles, la red en la que estabas, las recientes y las pestañas abiertas. Solo cuentan las redes cargadas, y lo dice. Al cambiar de perfil vuelves a su última red; pulsar el perfil en el que ya estás lleva a su inicio.
+- **Buscar en todo con `Ctrl+K`**: redes de cualquier perfil, pestañas, marcadores, historial, ajustes, acciones, o la web.
+- **Ajustes a pantalla completa y con buscador**, con el cierre de sesión por red y el almacenamiento juntos en Privacidad y datos. Quitar una red o borrar un perfil siempre pide confirmación.
+- **Bloqueo de rastreadores integrado** (sin necesidad de ninguna extensión) y bandeja del sistema, contador de no leídos en el icono de la app, inicio automático con el sistema (también en Linux, arranca en la bandeja), la ventana recuerda su tamaño y posición, exportar/importar toda la configuración, modo oscuro por red, hibernación de redes sin usar, modo concentración, actualizaciones desde GitHub, y más.
 
 ## Requisitos
 
@@ -34,7 +39,7 @@ npm run dev
 
 ```bash
 npm run typecheck      # TypeScript (main + renderer)
-npm test               # pruebas unitarias (vitest): traducciones, URLs, rastreadores, atajos, horarios
+npm test               # pruebas unitarias (vitest): traducciones, URLs, buscador y sugerencias, marcadores, rastreadores, atajos, horarios
 ```
 
 Las traducciones viven en `src/shared/i18n/` (una por idioma). El inglés es la base: el compilador y las pruebas obligan a que los demás idiomas tengan las mismas claves y los mismos `{marcadores}`.
@@ -63,6 +68,26 @@ chmod +x release/Socialite-<versión>-linux-x64.AppImage
 
 > Compilar el target de Windows desde Linux normalmente requiere `wine` instalado, o hacerlo en una máquina/CI Windows.
 
+## Actualizaciones
+
+Poco después de abrir (y cada 6 horas) Socialite mira si hay una versión nueva en
+`Amariless/Socialite-Releases`. Si la hay, un aviso en la esquina ofrece actualizar: descarga,
+comprueba, instala y reinicia. Con el paquete de pacman o el `.deb` pide la contraseña. También
+se puede desde Ajustes → Acerca de, o desde la terminal en Linux (dentro de la sesión gráfica):
+
+```bash
+socialite --update
+```
+
+Con el AppImage el comando es `./Socialite-<versión>-linux-x86_64.AppImage --update`.
+
+Las versiones 1.3.0 y anteriores instaladas con pacman no se detectan como actualizables: hay
+que instalar una vez a mano la 1.4.0 o posterior.
+
+Para publicar una versión: subir `version` en `package.json` y ejecutar
+`GH_TOKEN=$(gh auth token) npm run release:linux` (y `release:win` en Windows). El script
+`build/pacman-update-info.cjs` añade el paquete de pacman a `latest-linux.yml`.
+
 ## Modo desarrollo
 
 `npm run dev` usa su propia carpeta de datos (`~/.config/socialite-dev`), así que nunca toca las sesiones de la app instalada.
@@ -86,11 +111,11 @@ src/
 
 ## Datos y diagnóstico
 
-- Datos de la app: `~/.config/socialite` (Linux) o `%APPDATA%\socialite` (Windows). Casi todo el espacio son cachés de Chromium que se pueden limpiar desde Ajustes → Privacidad.
+- Datos de la app: `~/.config/socialite` (Linux) o `%APPDATA%\socialite` (Windows). Casi todo el espacio son cachés de Chromium que se pueden limpiar desde Ajustes → Privacidad y datos.
 - Registro de errores: `<datos>/logs/socialite.log`.
 
 ## Ideas futuras
 
 - Menú contextual nativo del SO (actualmente el de las redes es uno propio en React).
 - Modo "No molestar" distinto por perfil.
-- Zoom recordado por servicio, modo "always on top" en miniatura para respuestas rápidas.
+- Modo "always on top" en miniatura para respuestas rápidas.

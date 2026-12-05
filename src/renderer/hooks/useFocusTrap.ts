@@ -16,8 +16,11 @@ export function useFocusTrap<T extends HTMLElement>(): React.RefObject<T> {
     const previous = document.activeElement as HTMLElement | null
     const root = ref.current
     if (root) stack.push(root)
+    // Se enfoca la ventana en sí, no su primer botón: así no aparece marcado (el de cerrar,
+    // casi siempre) nada más abrirla. Con Tab se llega al primero.
     if (root && !root.contains(document.activeElement)) {
-      root.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+      root.tabIndex = -1
+      root.focus()
     }
 
     function onKeyDown(e: KeyboardEvent): void {
@@ -27,7 +30,7 @@ export function useFocusTrap<T extends HTMLElement>(): React.RefObject<T> {
       const first = items[0]
       const last = items[items.length - 1]
       const active = document.activeElement
-      if (e.shiftKey && (active === first || !root.contains(active))) {
+      if (e.shiftKey && (active === first || active === root || !root.contains(active))) {
         e.preventDefault()
         last.focus()
       } else if (!e.shiftKey && (active === last || !root.contains(active))) {

@@ -76,6 +76,10 @@ function migrate(): void {
   if (settings.externalBrowserPath === undefined) {
     store.set('settings.externalBrowserPath', DEFAULT_SETTINGS.externalBrowserPath)
   }
+  // Ajustes del navegador (1.1): los que falten se rellenan con su valor por defecto.
+  for (const k of ['searchEngine', 'customSearchUrl', 'searchSuggestions', 'showBookmarksBar', 'saveHistory', 'startupTabs', 'askDownloadLocation', 'downloadFolder', 'newTabBg', 'newTabClock', 'newTabFrequent', 'defaultZoom'] as const) {
+    if (settings[k] === undefined) store.set(`settings.${k}`, DEFAULT_SETTINGS[k])
+  }
   if (store.get('customServices') === undefined) {
     store.set('customServices', [])
   }

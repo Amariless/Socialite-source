@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCw, ExternalLink, Bell, BellOff, LogIn } from 'lucide-react'
-import { useStore, useActiveProfile, activeProfile } from '../state/store'
+import { useStore, useActiveProfile, activeProfile, profileTabs, zoomKey } from '../state/store'
+import ZoomControl from './ZoomControl'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceWebview from './ServiceWebview'
 import NativeViewSlot from './NativeViewSlot'
 import BrowserWebview, { type BrowserNavHandle } from './BrowserWebview'
-import BrowserTabBar from './BrowserTabBar'
+import BrowserAddressBar from './BrowserAddressBar'
+import BookmarksBar from './BookmarksBar'
+import HomeScreen from './HomeScreen'
+import ServiceIcon from './ServiceIcon'
 import EmptyState from './EmptyState'
 import PageTools from './PageTools'
 import { navigateHistory } from '../lib/webview'
+import { toggleBookmark, tabNav } from '../lib/browser'
 import { useHibernation } from '../hooks/useHibernation'
 import { useT } from '../lib/i18n'
 
@@ -27,7 +32,6 @@ export default function MainArea(): JSX.Element {
 
   const [preloadUrl, setPreloadUrl] = useState<string | null>(null)
   const reloadFns = useRef<Map<string, () => void>>(new Map())
-  const browserNavHandles = useRef<Map<string, BrowserNavHandle>>(new Map())
   const [, forceRerender] = useState(0)
 
   // Callbacks estables (no se recrean en cada render) para que las redes y pestañas,
@@ -43,13 +47,19 @@ export default function MainArea(): JSX.Element {
     reloadFns.current.set(id, fn)
   }, [])
   const registerNav = useCallback((id: string, handle: BrowserNavHandle): void => {
-    browserNavHandles.current.set(id, handle)
+    tabNav.set(id, handle)
     forceRerender((n) => n + 1)
   }, [])
 
   useEffect(() => {
     window.socialite.getWebviewPreloadPath().then(setPreloadUrl)
   }, [])
+
+  // El proceso principal solo intercepta Ctrl+D, Ctrl+P y compañía mientras se ve el
+  // navegador (en las redes se los deja a la web).
+  useEffect(() => {
+    window.socialite.setBrowserViewActive(mainView === 'browser')
+  }, [mainView])
 
   // Atajos de navegador (Ctrl+T, Ctrl+W...) — funcionan igual con el foco en la propia
   // app que dentro de cualquier red o pestaña (ver main/index.ts). Se registra una sola
@@ -59,7 +69,7 @@ export default function MainArea(): JSX.Element {
   useEffect(() => {
     function runShortcut(action: string): void {
       const s = useStore.getState()
-      const tabs = s.browserTabs.filter((x) => !x.closing)
+      const tabs = profileTabs(s.browserTabs, activeProfile(s.state)?.id ?? '')
       const activeTabId = s.activeBrowserTabId
       const inBrowser = s.mainView === 'browser'
       const serviceMatch = /^service-(\d)$/.exec(action)
@@ -77,7 +87,10 @@ export default function MainArea(): JSX.Element {
           s.reopenClosedTab()
           break
         case 'close-tab':
-          if (inBrowser && activeTabId) {
+          // Con los ajustes delante, Ctrl+W los cierra a ellos, no lo que tapan.
+          if (s.settingsOpen) {
+            s.openSettings(false)
+          } else if (inBrowser && activeTabId) {
             s.closeBrowserTab(activeTabId)
           } else if (s.activeInstanceId) {
             // No es una pestaña cerrable de verdad (vive fija en la barra lateral), pero
@@ -125,8 +138,32 @@ export default function MainArea(): JSX.Element {
         case 'forward':
           navigateHistory(action)
           break
+        case 'hard-reload':
+          if (inBrowser && activeTabId) tabNav.get(activeTabId)?.hardReload()
+          break
+        case 'private-tab':
+          s.openNewBrowserTab(undefined, { private: true })
+          break
+        case 'bookmark':
+          toggleBookmark(s.browserTabs.find((x) => x.id === activeTabId))
+          break
+        case 'bookmarks-manager':
+          s.setPanel('bookmarks')
+          break
+        case 'history':
+          s.setPanel('history')
+          break
+        case 'tab-list':
+          s.setPanel(s.panel === 'tabs' ? null : 'tabs')
+          break
+        case 'downloads':
+          s.setPanel(s.panel === 'downloads' ? null : 'downloads')
+          break
+        case 'print':
+          if (activeTabId) tabNav.get(activeTabId)?.print()
+          break
         case 'reload':
-          if (inBrowser && activeTabId) browserNavHandles.current.get(activeTabId)?.reload()
+          if (inBrowser && activeTabId) tabNav.get(activeTabId)?.reload()
           else if (s.activeInstanceId) reloadFns.current.get(s.activeInstanceId)?.()
           break
       }
@@ -142,7 +179,9 @@ export default function MainArea(): JSX.Element {
   if (!profile) {
     return (
       <div className="main-area">
-        <EmptyState kind="no-profile" />
+        <div className="content-card">
+          <EmptyState />
+        </div>
       </div>
     )
   }
@@ -151,55 +190,55 @@ export default function MainArea(): JSX.Element {
   const activeEntry = activeInstance ? getCatalogEntry(activeInstance.catalogId) : null
   const isBrowserView = mainView === 'browser'
 
+  const activeNav = activeBrowserTabId ? tabNav.get(activeBrowserTabId) ?? null : null
+
   return (
     <div className="main-area">
-      {isBrowserView ? (
-        <BrowserTabBar activeNav={activeBrowserTabId ? browserNavHandles.current.get(activeBrowserTabId) ?? null : null} />
-      ) : (
+      <div className="content-card">
+      {isBrowserView && (
         <>
-          <BrowserTabBar activeNav={null} compact />
-          <div className="service-toolbar">
-            <div className="toolbar-title">{activeEntry ? activeInstance?.customName || activeEntry.name : 'Socialite'}</div>
-            {activeInstance && activeEntry && (
-              <>
-                <button
-                  className="toolbar-icon-btn"
-                  title={activeInstance.notificationsEnabled ? t('tool.mute') : t('tool.unmute')}
-                  aria-label={activeInstance.notificationsEnabled ? t('tool.muteAria') : t('tool.unmuteAria')}
-                  aria-pressed={activeInstance.notificationsEnabled}
-                  onClick={() =>
-                    window.socialite.updateService(profile.id, activeInstance.instanceId, { notificationsEnabled: !activeInstance.notificationsEnabled })
-                  }
-                >
-                  {activeInstance.notificationsEnabled ? <Bell size={15} /> : <BellOff size={15} />}
-                </button>
-                {activeEntry.embedMode === 'native' && (
-                  <button
-                    className="toolbar-icon-btn"
-                    title={t('tool.nativeTitle', { name: activeEntry.name })}
-                    aria-label={t('tool.nativeAria', { name: activeEntry.name })}
-                    onClick={() => window.socialite.loginWithExternalBrowser(profile.id, activeEntry.url)}
-                  >
-                    <LogIn size={15} />
-                  </button>
-                )}
-                <button className="toolbar-icon-btn" title={t('tool.openSystem')} aria-label={t('tool.openSystem')} onClick={() => window.socialite.openExternal(activeEntry.url)}>
-                  <ExternalLink size={15} />
-                </button>
-                <button className="toolbar-icon-btn" title={t('common.reload')} aria-label={t('common.reload')} onClick={() => reloadFns.current.get(activeInstance.instanceId)?.()}>
-                  <RotateCw size={15} />
-                </button>
-              </>
-            )}
-          </div>
+          <BrowserAddressBar activeNav={activeNav} />
+          <BookmarksBar activeNav={activeNav} />
         </>
+      )}
+      {!isBrowserView && activeInstance && activeEntry && (
+        <div className="service-toolbar">
+          <ServiceIcon key={activeEntry.id} service={activeEntry} size={20} radius={6} />
+          <div className="toolbar-title">{activeInstance.customName || activeEntry.name}</div>
+          <ZoomControl zoomKey={zoomKey({ instanceId: activeInstance.instanceId })} target={{ instanceId: activeInstance.instanceId }} />
+          <button
+            className="toolbar-icon-btn"
+            title={activeInstance.notificationsEnabled ? t('tool.mute') : t('tool.unmute')}
+            aria-label={activeInstance.notificationsEnabled ? t('tool.muteAria') : t('tool.unmuteAria')}
+            aria-pressed={activeInstance.notificationsEnabled}
+            onClick={() =>
+              window.socialite.updateService(profile.id, activeInstance.instanceId, { notificationsEnabled: !activeInstance.notificationsEnabled })
+            }
+          >
+            {activeInstance.notificationsEnabled ? <Bell size={15} /> : <BellOff size={15} />}
+          </button>
+          {activeEntry.embedMode === 'native' && (
+            <button
+              className="toolbar-icon-btn"
+              title={t('tool.nativeTitle', { name: activeEntry.name })}
+              aria-label={t('tool.nativeAria', { name: activeEntry.name })}
+              onClick={() => window.socialite.loginWithExternalBrowser(profile.id, activeEntry.url)}
+            >
+              <LogIn size={15} />
+            </button>
+          )}
+          <button className="toolbar-icon-btn" title={t('tool.openSystem')} aria-label={t('tool.openSystem')} onClick={() => window.socialite.openExternal(activeEntry.url)}>
+            <ExternalLink size={15} />
+          </button>
+          <button className="toolbar-icon-btn" title={t('common.reload')} aria-label={t('common.reload')} onClick={() => reloadFns.current.get(activeInstance.instanceId)?.()}>
+            <RotateCw size={15} />
+          </button>
+        </div>
       )}
 
       <div className="webview-stack">
         <PageTools />
-        {!isBrowserView && !activeInstanceId && (
-          <EmptyState kind={profile.services.length === 0 ? 'no-service' : 'no-selection'} />
-        )}
+        {!isBrowserView && !activeInstance && <HomeScreen profile={profile} />}
         {/* Las redes abiertas de TODOS los perfiles siguen cargadas (solo se oculta lo que
             no se ve), así WhatsApp y compañía no se desconectan ni se recargan al cambiar de
             perfil y las notificaciones siguen llegando. */}
@@ -239,11 +278,12 @@ export default function MainArea(): JSX.Element {
               })
           )}
 
+        {/* Igual con las pestañas: las de los otros perfiles siguen cargadas, ocultas. */}
         {preloadUrl &&
           browserTabs.filter((tab) => !tab.closing).map((tab) => (
             <BrowserWebview
               key={tab.id}
-              profileId={tab.profileId || profile.id}
+              profileId={tab.profileId}
               tab={tab}
               preloadUrl={preloadUrl}
               visible={isBrowserView && tab.id === activeBrowserTabId}
@@ -251,6 +291,7 @@ export default function MainArea(): JSX.Element {
               registerNav={registerNav}
             />
           ))}
+      </div>
       </div>
     </div>
   )

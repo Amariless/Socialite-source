@@ -1,4 +1,5 @@
 import type { LangSetting } from './i18n'
+import type { SearchEngineId } from './browser'
 
 export type NotifSupport = 'good' | 'partial' | 'none'
 
@@ -79,6 +80,8 @@ export interface AppSettings {
   hibernateAfterMinutes: number
   // Modo oscuro para las pestañas de navegador (las redes tienen el suyo).
   browserDarkMode: DarkMode
+  // Zoom de las páginas del navegador que no tengan uno propio (1 = 100 %).
+  defaultZoom: number
   activeProfileId: string | null
   sidebarWidth: number
   sidebarCollapsed: boolean
@@ -87,6 +90,23 @@ export interface AppSettings {
   // dentro de navegadores embebidos como Electron. Vacío = usar el primero que se
   // detecte automáticamente.
   externalBrowserPath: string
+  // Buscador de la barra de dirección. `customSearchUrl` lleva %s donde va la búsqueda.
+  searchEngine: SearchEngineId
+  customSearchUrl: string
+  // Sugerencias de búsqueda mientras escribes (se consultan al buscador elegido).
+  searchSuggestions: boolean
+  showBookmarksBar: boolean
+  saveHistory: boolean
+  // Qué hacer con las pestañas al abrir Socialite.
+  startupTabs: 'blank' | 'restore'
+  // Preguntar dónde guardar cada descarga; si no, van a `downloadFolder` (vacío = Descargas).
+  askDownloadLocation: boolean
+  downloadFolder: string
+  // Pestaña nueva: 'default' (el color de la app), 'image' (la que elige el usuario) o un
+  // color #rrggbb.
+  newTabBg: string
+  newTabClock: boolean
+  newTabFrequent: boolean
 }
 
 // Un navegador Chromium real detectado en el sistema (Brave, Chrome, Edge...), para
@@ -149,10 +169,22 @@ export const DEFAULT_SETTINGS: AppSettings = {
   focusUntil: 0,
   hibernateAfterMinutes: 30,
   browserDarkMode: 'off',
+  defaultZoom: 1,
   activeProfileId: null,
   sidebarWidth: 256,
   sidebarCollapsed: false,
-  externalBrowserPath: ''
+  externalBrowserPath: '',
+  searchEngine: 'google',
+  customSearchUrl: '',
+  searchSuggestions: true,
+  showBookmarksBar: true,
+  saveHistory: true,
+  startupTabs: 'blank',
+  askDownloadLocation: false,
+  downloadFolder: '',
+  newTabBg: 'default',
+  newTabClock: true,
+  newTabFrequent: true
 }
 
 // instanceId sintético que comparten todas las pestañas de navegador libres de un
@@ -160,6 +192,31 @@ export const DEFAULT_SETTINGS: AppSettings = {
 // principal (para saber que ese partition NO es de confianza y no auto-conceder
 // cámara/micrófono) como en el renderer (para registrar su partición).
 export const BROWSER_TAB_INSTANCE_ID = '__browser__'
+// Igual, para las pestañas privadas: sesión solo en memoria que se descarta al cerrar la última.
+export const PRIVATE_TAB_INSTANCE_ID = '__private__'
+// Marca que recibe el preload de las pestañas de navegador (las redes no la llevan).
+export const BROWSER_TAB_ARG = '--socialite-browser-tab'
+
+export type ZoomAction = 'in' | 'out' | 'reset'
+// Qué página ampliar: una pestaña o red por su identificador de contenido, o una vista
+// nativa por su red.
+export interface ZoomTarget {
+  wcId?: number
+  instanceId?: string
+}
+export interface ZoomState {
+  wcId: number
+  instanceId?: string
+  factor: number
+  // El zoom que tendría sin tocarlo: el indicador solo se enseña si difiere.
+  base: number
+  // Lo ha cambiado el usuario ahora mismo (y no solo cargado una página).
+  user: boolean
+}
+
+export function isFreeBrowserInstance(instanceId: string): boolean {
+  return instanceId === BROWSER_TAB_INSTANCE_ID || instanceId === PRIVATE_TAB_INSTANCE_ID
+}
 
 // Estado del actualizador (ver main/updater.ts), tal cual lo ve la interfaz.
 export type UpdateStatus =
@@ -167,9 +224,11 @@ export type UpdateStatus =
   | { state: 'unsupported'; reason: string }
   | { state: 'checking' }
   | { state: 'none' }
-  | { state: 'available'; version: string; notes?: string }
+  | { state: 'available'; version: string; needsPassword: boolean }
   | { state: 'downloading'; version: string; percent: number }
-  | { state: 'downloaded'; version: string }
+  // problem: por qué sigue sin instalarse (contraseña cancelada, descargas en marcha…).
+  | { state: 'downloaded'; version: string; problem?: string }
+  | { state: 'installing'; version: string }
   | { state: 'error'; message: string }
 
 // Espacio en disco de los datos de Chromium de Socialite (ver main/storage.ts), en bytes.

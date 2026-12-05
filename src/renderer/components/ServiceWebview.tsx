@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { RotateCw, AlertTriangle } from 'lucide-react'
 import type { CatalogService, ServiceInstance } from '../../shared/types'
-import { navigateHistory } from '../lib/webview'
+import { ALLOW_POPUPS, navigateHistory } from '../lib/webview'
 import { useStore } from '../state/store'
 import { useT, tr } from '../lib/i18n'
 
@@ -21,8 +21,42 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
   const [partition, setPartition] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // Un <webview> cuyo proceso se cayó no se puede volver a usar: recargarlo cierra la
+  // aplicación entera (Electron 33). Se quita y, al volver a intentarlo, nace otro.
   const [crashed, setCrashed] = useState(false)
   const crashCount = useRef(0)
+  const gaveUp = crashed && crashCount.current >= 3
+
+  function revive(): void {
+    setFailed(null)
+    setLoading(true)
+    setCrashed(false)
+  }
+
+  // Se recupera sola hasta 3 veces; si sigue cayéndose se muestra el botón.
+  useEffect(() => {
+    if (!crashed) return
+    const manual = (): void => {
+      crashCount.current = 0
+      revive()
+    }
+    registerReload(instance.instanceId, manual)
+    const unsubscribe = window.socialite.onServiceDataCleared((clearedId) => {
+      if (clearedId === instance.instanceId) manual()
+    })
+    const timer =
+      crashCount.current < 3
+        ? setTimeout(() => {
+            crashCount.current += 1
+            revive()
+          }, 1500)
+        : undefined
+    return () => {
+      clearTimeout(timer)
+      unsubscribe()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crashed])
 
   useEffect(() => {
     let cancelled = false
@@ -43,29 +77,21 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
     }
     function onDidFailLoad(e: Electron.DidFailLoadEvent): void {
       if (e.errorCode === -3) return // ERR_ABORTED, normal en navegaciones canceladas
+      // Un marco interno que falla (un anuncio bloqueado, p.ej.) no es un fallo de la red.
+      if (!e.isMainFrame) return
       setFailed(e.errorDescription || tr('service.loadFailed'))
       setLoading(false)
     }
     function onRenderProcessGone(e: Event): void {
       const reason = (e as unknown as { reason?: string }).reason
       if (reason === 'clean-exit') return
-      setCrashed(true)
-      // Se recarga sola hasta 3 veces; si sigue fallando se muestra el botón.
-      if (crashCount.current < 3) {
-        crashCount.current += 1
-        setTimeout(() => {
-          setCrashed(false)
-          try {
-            el?.reload()
-          } catch {
-            /* el webview ya no existe */
-          }
-        }, 1500)
-      }
-    }
-    function onDidStartLoading(): void {
-      setLoading(true)
       setFailed(null)
+      setCrashed(true)
+    }
+    // La pantalla de carga solo tapa la red la primera vez (o al reintentar): volver a
+    // taparla con cada carga interna la hacía parpadear mientras la usabas.
+    function onDidStartNavigation(e: Electron.DidStartNavigationEvent): void {
+      if (e.isMainFrame && !e.isInPlace) setFailed(null)
       // Nota: antes había aquí un "watchdog" que recargaba sola la página si tardaba
       // más de 14s en cargar. Lo quitamos: interrumpir a mitad de una sesión que está
       // restaurando su estado (WhatsApp, sobre todo, si tiene mucho historial) podía
@@ -80,13 +106,13 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
         navigateHistory(e.args?.[0] === 'forward' ? 'forward' : 'back')
       }
       if (e.channel === 'socialite:open-link') {
-        useStore.getState().openNewBrowserTab(e.args?.[0] as string)
+        useStore.getState().openNewBrowserTab(e.args?.[0] as string, { profileId })
       }
     }
 
     el.addEventListener('did-stop-loading', onDidStopLoading)
     el.addEventListener('did-fail-load', onDidFailLoad)
-    el.addEventListener('did-start-loading', onDidStartLoading)
+    el.addEventListener('did-start-navigation', onDidStartNavigation)
     el.addEventListener('render-process-gone', onRenderProcessGone)
     el.addEventListener('ipc-message', onIpcMessage)
 
@@ -101,35 +127,34 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
     return () => {
       el.removeEventListener('did-stop-loading', onDidStopLoading)
       el.removeEventListener('did-fail-load', onDidFailLoad)
-      el.removeEventListener('did-start-loading', onDidStartLoading)
+      el.removeEventListener('did-start-navigation', onDidStartNavigation)
       el.removeEventListener('render-process-gone', onRenderProcessGone)
       el.removeEventListener('ipc-message', onIpcMessage)
       unsubscribeCleared()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partition])
-
-  if (!partition) return <></>
+  }, [partition, crashed])
 
   return (
     <div style={{ position: 'absolute', inset: 0, display: visible ? 'block' : 'none' }}>
-      <webview
-        ref={webviewRef}
-        data-instance={instance.instanceId}
-        src={entry.url}
-        partition={partition}
-        preload={preloadUrl}
-        allowpopups
-        webpreferences="contextIsolation=yes,nodeIntegration=no"
-        style={{ width: '100%', height: '100%', display: 'flex' }}
-      />
-      {loading && !failed && (
+      {partition && !crashed && (
+        <webview
+          ref={webviewRef}
+          data-instance={instance.instanceId}
+          src={entry.url}
+          partition={partition}
+          preload={preloadUrl}
+          {...ALLOW_POPUPS}
+          webpreferences="contextIsolation=yes,nodeIntegration=no"
+          style={{ width: '100%', height: '100%', display: 'flex' }}
+        />
+      )}
+      {(loading || crashed) && !failed && !gaveUp && (
         <div className="empty-state" role="status" aria-label={t('service.loading', { name: entry.name })} style={{ position: 'absolute', inset: 0, background: 'var(--bg-app)' }}>
-          <div style={{ width: 28, height: 28, borderRadius: '50%', border: '3px solid var(--border-strong)', borderTopColor: 'var(--accent)', animation: 'spin 0.8s linear infinite' }} />
-          <style>{'@keyframes spin { to { transform: rotate(360deg) } }'}</style>
+          <div className="page-spinner" />
         </div>
       )}
-      {crashed && crashCount.current >= 3 && (
+      {gaveUp && (
         <div className="empty-state" style={{ position: 'absolute', inset: 0, background: 'var(--bg-app)' }} role="alert">
           <AlertTriangle size={30} color="var(--warning)" />
           <h2>{t('service.crashedTitle', { name: entry.name })}</h2>
@@ -138,8 +163,7 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
             className="btn btn-secondary"
             onClick={() => {
               crashCount.current = 0
-              setCrashed(false)
-              webviewRef.current?.reload()
+              revive()
             }}
           >
             <RotateCw size={14} /> {t('common.reload')}
@@ -151,7 +175,14 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
           <AlertTriangle size={30} color="var(--warning)" />
           <h2>{t('service.failTitle', { name: entry.name })}</h2>
           <p>{t('service.failDesc', { reason: failed })}</p>
-          <button className="btn btn-secondary" onClick={() => webviewRef.current?.reload()}>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              setFailed(null)
+              setLoading(true)
+              webviewRef.current?.reload()
+            }}
+          >
             <RotateCw size={14} /> {t('common.retry')}
           </button>
         </div>

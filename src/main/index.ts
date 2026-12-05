@@ -9,12 +9,17 @@ import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
 import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
 import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService } from '../shared/types'
-import { BROWSER_TAB_INSTANCE_ID } from '../shared/types'
+import { BROWSER_TAB_ARG, BROWSER_TAB_INSTANCE_ID, PRIVATE_TAB_INSTANCE_ID, isFreeBrowserInstance } from '../shared/types'
+import * as browserData from './browserData'
+import * as downloads from './downloads'
+import { remoteSuggestions } from './suggest'
+import { NEWTAB_IMAGE_EXTS, NEWTAB_IMAGE_MAX_BYTES, isRecordableUrl } from '../shared/browser'
 import { nanoid } from 'nanoid'
 import * as badge from './badge'
 import * as extensions from './extensions'
 import * as nativeViews from './nativeViews'
 import { attachContextMenu } from './contextMenu'
+import { attachZoom, changeZoom, onZoomChanged, reapplyZoom } from './zoom'
 import { detectInstalledBrowsers } from './browserDetect'
 import * as updater from './updater'
 import { safeHttpUrl } from './urls'
@@ -32,6 +37,8 @@ import { clearCaches, getStorageUsage, startupCleanup } from './storage'
 import { loadWindowState, trackWindowState } from './windowState'
 import { applyAutostart, HIDDEN_ARG } from './autostart'
 import { installCrashLogging, logError } from './log'
+
+const UPDATE_ARG = '--update'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -58,7 +65,7 @@ initDarkMode((wc) => {
   const meta = metaForSession(wc.session)
   if (!meta) return 'off'
   const valid = (m: unknown): 'off' | 'auto' | 'force' => (m === 'auto' || m === 'force' ? m : 'off')
-  if (meta.instanceId === BROWSER_TAB_INSTANCE_ID) return valid(getSettings().browserDarkMode)
+  if (isFreeBrowserInstance(meta.instanceId)) return valid(getSettings().browserDarkMode)
   const inst = store.get('profiles').find((p) => p.id === meta.profileId)?.services.find((x) => x.instanceId === meta.instanceId)
   return valid(inst?.darkMode)
 })
@@ -74,7 +81,13 @@ function scheduleIconSync(): void {
   if (iconSyncTimer) clearTimeout(iconSyncTimer)
   iconSyncTimer = setTimeout(() => void syncServiceIcons(), 300)
 }
-store.onDidChange('settings', () => reapplyAllDarkModes())
+store.onDidChange('settings', (next, previous) => {
+  reapplyAllDarkModes()
+  if (next?.defaultZoom !== previous?.defaultZoom) reapplyZoom()
+})
+onZoomChanged((state) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('zoom:changed', state)
+})
 nativeViews.setGuestFocusHandler((profileId, instanceId) => handleGuestFocus(profileId, instanceId))
 
 registerCustomCatalog(store.get('customServices'))
@@ -92,6 +105,8 @@ store.onDidAnyChange(() => {
 })
 
 function partitionFor(profileId: string, instanceId: string): string {
+  // Las pestañas privadas usan una sesión sin `persist:`: vive solo en memoria.
+  if (instanceId === PRIVATE_TAB_INSTANCE_ID) return `private-${profileId}`
   return `persist:${profileId}__${instanceId}`
 }
 
@@ -99,10 +114,19 @@ function metaCatalogId(profileId: string, instanceId: string): string | undefine
   return store.get('profiles').find((p) => p.id === profileId)?.services.find((x) => x.instanceId === instanceId)?.catalogId
 }
 
-function sendOpenTab(raw: unknown): void {
+// `from` es la sesión que pide la pestaña: se abre en su perfil, y privada si ella lo es.
+// `background`: se abre sin cambiar de pestaña (Ctrl + clic o botón central).
+function sendOpenTab(raw: unknown, from?: { profileId: string; instanceId: string } | null, background = false): void {
   const url = safeHttpUrl(raw)
-  if (url) mainWindow?.webContents.send('browser:open-tab', url)
+  if (url) mainWindow?.webContents.send('browser:open-tab', url, from?.instanceId === PRIVATE_TAB_INSTANCE_ID, from?.profileId, background)
 }
+
+// Cuánto vale un clic o una tecla para que la página pueda abrir una pestaña.
+const POPUP_GESTURE_MS = 5000
+const GESTURES = new Set(['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown', 'gestureTap', 'touchEnd'])
+
+// ¿Se está viendo el panel de navegador? Lo avisa la interfaz; decide qué atajos se interceptan.
+let browserViewActive = false
 
 // Borra todo rastro de una red en un perfil: sesión (cookies, IndexedDB, caché), vista
 // nativa, insignia y registros internos. Antes solo se quitaba de la lista y los datos
@@ -114,6 +138,7 @@ function purgeInstance(profileId: string, instanceId: string): void {
   partitionSessions.delete(partition)
   partitionMeta.delete(partition)
   extensions.forgetSession(partition)
+  browserData.setSavedZoom(`s:${instanceId}`, null)
   if (mainWindow && nativeViews.hasNativeView(instanceId)) nativeViews.destroyNativeView(mainWindow, instanceId)
   const ses = session.fromPartition(partition)
   void Promise.all([ses.clearStorageData(), ses.clearCache()]).catch(() => undefined)
@@ -160,7 +185,7 @@ function configurePartition(partition: string, profileId: string, instanceId: st
   const ses = session.fromPartition(partition)
   partitionSessions.set(partition, ses)
   partitionMeta.set(partition, { profileId, instanceId })
-  const isAdHocBrowserTab = instanceId === BROWSER_TAB_INSTANCE_ID
+  const isAdHocBrowserTab = isFreeBrowserInstance(instanceId)
 
   ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
     const blockTrackers = getSettings().blockTrackers
@@ -228,19 +253,23 @@ function configurePartition(partition: string, profileId: string, instanceId: st
     }
   })
 
-  // Aviso al terminar una descarga; al pulsarlo se abre la carpeta con el archivo.
+  // Las descargas se apuntan en la lista del navegador; al terminar una hay un aviso que,
+  // al pulsarlo, abre la carpeta con el archivo.
   ses.on('will-download', (_e, item) => {
-    item.once('done', (_ev, state) => {
-      if (state !== 'completed' || isWithinDnd()) return
-      const notification = new Notification({ title: tr('download.done'), body: item.getFilename() })
-      notification.on('click', () => shell.showItemInFolder(item.getSavePath()))
+    downloads.trackDownload(item, (name, path) => {
+      if (isWithinDnd()) return
+      const notification = new Notification({ title: tr('download.done'), body: name })
+      notification.on('click', () => shell.showItemInFolder(path))
       notification.show()
     })
   })
 
   ses.setUserAgent(app.userAgentFallback)
 
-  extensions.syncExtensionsForSession(partition, ses).catch((err) => console.warn('[Socialite] sync extensiones:', err))
+  // Las extensiones no se cargan en las pestañas privadas.
+  if (instanceId !== PRIVATE_TAB_INSTANCE_ID) {
+    extensions.syncExtensionsForSession(partition, ses).catch((err) => console.warn('[Socialite] sync extensiones:', err))
+  }
 }
 
 async function resyncAllExtensions(): Promise<void> {
@@ -372,7 +401,11 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     frame: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111218' : '#ffffff',
+    // En Linux la ventana es transparente para poder redondear las esquinas con CSS (en
+    // Windows 11 las redondea el sistema; en Windows no se usa transparencia porque
+    // impide cambiar el tamaño de la ventana).
+    transparent: process.platform === 'linux',
+    backgroundColor: process.platform === 'linux' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111218' : '#ffffff',
     icon: iconPath(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -397,9 +430,12 @@ function createWindow(): void {
   // si pasa demasiado tiempo así, cierra la sesión y pide escanear el QR de nuevo.
   // Los <webview> solo pueden cargar nuestro preload y deben quedar aislados: aunque el
   // código de la interfaz fallara, un webview nunca recibe Node ni abre ventanas libres.
-  mainWindow.webContents.on('will-attach-webview', (_e, webPreferences) => {
+  mainWindow.webContents.on('will-attach-webview', (_e, webPreferences, params) => {
     // Siempre y solo nuestro preload, sin importar lo que pida el atributo del <webview>.
     webPreferences.preload = join(__dirname, '../preload/webview.js')
+    // El preload se comporta distinto en una pestaña de navegador que en una red.
+    const meta = partitionMeta.get(params.partition ?? '')
+    webPreferences.additionalArguments = meta && isFreeBrowserInstance(meta.instanceId) ? [BROWSER_TAB_ARG] : []
     webPreferences.nodeIntegration = false
     webPreferences.nodeIntegrationInSubFrames = false
     webPreferences.contextIsolation = true
@@ -418,8 +454,12 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.on('did-attach-webview', (_e, webContents) => {
-    webContents.setBackgroundThrottling(false)
-    attachContextMenu(webContents, (url) => sendOpenTab(url))
+    const owner = metaForSession(webContents.session)
+    // Las redes no se frenan al quedar ocultas (ver arriba). Las pestañas del navegador sí,
+    // como en cualquier navegador: muchas pestañas a toda máquina vuelven lenta la app.
+    if (!owner || !isFreeBrowserInstance(owner.instanceId)) webContents.setBackgroundThrottling(false)
+    if (owner) attachZoom(webContents, owner)
+    attachContextMenu(webContents, (url) => sendOpenTab(url, metaForSession(webContents.session)))
     // Un enlace que la propia página intenta abrir en pestaña/ventana nueva
     // (target=_blank, window.open(), "compartir esto"...) — en vez de dejar que
     // Electron abra una ventana nativa aparte, lo mandamos al panel de pestañas de
@@ -430,8 +470,14 @@ function createWindow(): void {
     // propio router, como algunos enlaces de WhatsApp) no pasa por aquí; para ESE caso
     // el menú de clic derecho ("Abrir enlace en nueva pestaña") es la vía universal,
     // igual que en cualquier navegador real.
-    webContents.setWindowOpenHandler(({ url }) => {
-      sendOpenTab(url)
+    // Solo si vienes de hacer clic o pulsar una tecla en ella: así los anuncios no abren
+    // pestañas por su cuenta.
+    let lastGesture = 0
+    webContents.on('input-event', (_event, input) => {
+      if (GESTURES.has(input.type)) lastGesture = Date.now()
+    })
+    webContents.setWindowOpenHandler(({ url, disposition }) => {
+      if (Date.now() - lastGesture < POPUP_GESTURE_MS) sendOpenTab(url, metaForSession(webContents.session), disposition === 'background-tab')
       return { action: 'deny' }
     })
     // Los atajos de teclado normales de un navegador (Ctrl+T, Ctrl+W...) los interpreta
@@ -441,7 +487,7 @@ function createWindow(): void {
     // ANTES de que el sitio los reciba, y se los reenviamos al renderer para que decida
     // qué hacer (sabe si estás en una pestaña de navegador o en una red, y cuál).
     webContents.on('before-input-event', (event, input) => {
-      const action = browserShortcutFromInput(input)
+      const action = browserShortcutFromInput(input, browserViewActive)
       if (!action) return
       event.preventDefault()
       mainWindow?.webContents.send('shortcut:action', action)
@@ -455,7 +501,7 @@ function createWindow(): void {
     // puede lograr sin automatizar el DOM de cada red.
     webContents.on('focus', () => {
       const meta = metaForSession(webContents.session)
-      if (!meta || meta.instanceId === BROWSER_TAB_INSTANCE_ID) return
+      if (!meta || isFreeBrowserInstance(meta.instanceId)) return
       handleGuestFocus(meta.profileId, meta.instanceId)
     })
   })
@@ -463,7 +509,7 @@ function createWindow(): void {
   // Mismo interceptor que arriba, para cuando el foco está en la propia app (la barra
   // lateral, un modal...) y no dentro de ningún <webview>.
   mainWindow.webContents.on('before-input-event', (event, input) => {
-    const action = browserShortcutFromInput(input)
+    const action = browserShortcutFromInput(input, browserViewActive)
     if (!action) return
     event.preventDefault()
     mainWindow?.webContents.send('shortcut:action', action)
@@ -549,6 +595,12 @@ function registerIpc(): void {
   ipcMain.handle('profile:delete', (_e, id: string) => {
     const doomed = store.get('profiles').find((p) => p.id === id)
     for (const inst of doomed?.services ?? []) purgeInstance(id, inst.instanceId)
+    // Pestañas de navegador del perfil: su sesión, marcadores, historial y pestañas guardadas.
+    if (doomed) {
+      purgeInstance(id, BROWSER_TAB_INSTANCE_ID)
+      purgeInstance(id, PRIVATE_TAB_INSTANCE_ID)
+      browserData.deleteProfileData(id)
+    }
     if (doomed && /^[\w-]+$/.test(id)) {
       void rm(join(app.getPath('userData'), 'external-browser-profiles', id), { recursive: true, force: true }).catch(() => undefined)
     }
@@ -648,6 +700,8 @@ function registerIpc(): void {
     const partition = partitionFor(profileId, instanceId)
     configurePartition(partition, profileId, instanceId)
     nativeViews.createNativeView(mainWindow, profileId, instanceId, partition, url, app.userAgentFallback)
+    const contents = nativeViews.nativeViewContents(instanceId)
+    if (contents) attachZoom(contents, { profileId, instanceId }, true)
   })
 
   ipcMain.on('nativeview:set-bounds', (_e, instanceId: string, bounds: { x: number; y: number; width: number; height: number }) => {
@@ -666,6 +720,13 @@ function registerIpc(): void {
     nativeViews.reloadNativeView(instanceId)
   })
 
+  ipcMain.on('zoom:change', (_e, target: unknown, action: unknown) => {
+    if (action !== 'in' && action !== 'out' && action !== 'reset') return
+    const { wcId, instanceId } = (target ?? {}) as { wcId?: unknown; instanceId?: unknown }
+    if (typeof wcId === 'number') changeZoom({ wcId }, action)
+    else if (typeof instanceId === 'string') changeZoom({ instanceId }, action)
+  })
+
   ipcMain.on('nativeview:destroy', (_e, instanceId: string) => {
     if (mainWindow) nativeViews.destroyNativeView(mainWindow, instanceId)
   })
@@ -675,8 +736,8 @@ function registerIpc(): void {
     mainWindow?.webContents.send('nativeview:unread-changed', instanceId, count)
   })
 
-  ipcMain.on('nativeview:open-link', (_e, url: string) => {
-    sendOpenTab(url)
+  ipcMain.on('nativeview:open-link', (e, url: string) => {
+    sendOpenTab(url, metaForSession(e.sender.session))
   })
 
 
@@ -751,6 +812,160 @@ function registerIpc(): void {
     // Una red concreta: solo si existe de verdad (no se crean sesiones con nombres arbitrarios).
     const exists = store.get('profiles').some((p) => p.id === target?.profileId && p.services.some((s) => s.instanceId === target?.instanceId))
     if (exists) await clearCaches([], { partition: partitionFor(target.profileId, target.instanceId) })
+  })
+
+  // --- Navegador: marcadores, historial, sugerencias, pestañas guardadas y descargas ---
+  browserData.onBookmarksChanged(() => mainWindow?.webContents.send('browser:bookmarks-changed', browserData.listBookmarks()))
+  browserData.onShortcutsChanged(() => mainWindow?.webContents.send('browser:shortcuts-changed', browserData.listShortcuts()))
+  downloads.onDownloadsChanged((items) => mainWindow?.webContents.send('downloads:changed', items))
+  const knownProfile = (id: unknown): id is string => typeof id === 'string' && store.get('profiles').some((p) => p.id === id)
+  const text = (v: unknown, max = 2000): string => (typeof v === 'string' ? v.slice(0, max) : '')
+
+  ipcMain.handle('browser:bookmarks', () => browserData.listBookmarks())
+  ipcMain.handle('browser:bookmark-add', (_e, profileId: unknown, url: unknown, title: unknown, favicon: unknown) =>
+    knownProfile(profileId) ? browserData.addBookmark(profileId, text(url), text(title, 300), text(favicon) || undefined) : null
+  )
+  ipcMain.handle('browser:bookmark-update', (_e, id: unknown, patch: unknown) => {
+    if (typeof id === 'string' && patch && typeof patch === 'object') browserData.updateBookmark(id, patch as { title?: unknown; url?: unknown })
+  })
+  ipcMain.handle('browser:bookmark-remove', (_e, id: unknown) => {
+    if (typeof id === 'string') browserData.removeBookmark(id)
+  })
+  ipcMain.handle('browser:bookmarks-import', async (_e, profileId: unknown) => {
+    if (!mainWindow || !knownProfile(profileId)) return 0
+    const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
+      title: tr('dialog.bookmarksImport.title'),
+      filters: [{ name: 'HTML', extensions: ['html', 'htm'] }],
+      properties: ['openFile']
+    })
+    if (canceled || filePaths.length === 0) return 0
+    const fs = await import('fs/promises')
+    if ((await fs.stat(filePaths[0])).size > 20 * 1024 * 1024) return 0
+    return browserData.importBookmarks(profileId, await fs.readFile(filePaths[0], 'utf-8'))
+  })
+  ipcMain.handle('browser:bookmarks-export', async (_e, profileId: unknown) => {
+    if (!mainWindow || !knownProfile(profileId)) return false
+    const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
+      title: tr('dialog.bookmarksExport.title'),
+      defaultPath: 'socialite-bookmarks.html',
+      filters: [{ name: 'HTML', extensions: ['html'] }]
+    })
+    if (canceled || !filePath) return false
+    const fs = await import('fs/promises')
+    await fs.writeFile(filePath, browserData.exportBookmarks(profileId), 'utf-8')
+    return true
+  })
+
+  // Accesos de la pestaña nueva, iconos de los sitios y fondo.
+  ipcMain.handle('browser:shortcuts', () => browserData.listShortcuts())
+  ipcMain.handle('browser:shortcut-add', (_e, profileId: unknown, url: unknown, title: unknown, favicon: unknown) =>
+    knownProfile(profileId) ? browserData.addShortcut(profileId, text(url), text(title, 100), text(favicon) || undefined) : null
+  )
+  ipcMain.handle('browser:shortcut-update', (_e, id: unknown, patch: unknown) => {
+    if (typeof id === 'string' && patch && typeof patch === 'object') browserData.updateShortcut(id, patch as { title?: unknown; url?: unknown })
+  })
+  ipcMain.handle('browser:shortcut-remove', (_e, id: unknown) => {
+    if (typeof id === 'string') browserData.removeShortcut(id)
+  })
+  ipcMain.handle('browser:shortcut-move', (_e, id: unknown, targetId: unknown) => {
+    if (typeof id === 'string' && typeof targetId === 'string') browserData.moveShortcut(id, targetId)
+  })
+  ipcMain.on('browser:favicon', (_e, pageUrl: unknown, icon: unknown) => browserData.recordFavicon(text(pageUrl), text(icon)))
+  ipcMain.handle('browser:favicons', () => browserData.listFavicons())
+
+  const bgFile = (ext: string): string => join(app.getPath('userData'), `newtab-background.${ext}`)
+  const removeBackgroundFiles = async (): Promise<void> => {
+    await Promise.all(NEWTAB_IMAGE_EXTS.map((ext) => rm(bgFile(ext), { force: true }).catch(() => undefined)))
+  }
+  ipcMain.handle('newtab:get-background', async () => {
+    const fs = await import('fs/promises')
+    for (const ext of NEWTAB_IMAGE_EXTS) {
+      try {
+        const data = await fs.readFile(bgFile(ext))
+        const mime = ext === 'jpg' ? 'jpeg' : ext
+        return `data:image/${mime};base64,${data.toString('base64')}`
+      } catch {
+        /* no hay imagen con esta extensión */
+      }
+    }
+    return null
+  })
+  ipcMain.handle('newtab:pick-background', async () => {
+    if (!mainWindow) return null
+    const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
+      title: tr('dialog.background.title'),
+      filters: [{ name: tr('dialog.background.filter'), extensions: NEWTAB_IMAGE_EXTS }],
+      properties: ['openFile']
+    })
+    if (canceled || filePaths.length === 0) return null
+    const fs = await import('fs/promises')
+    const ext = filePaths[0].split('.').pop()?.toLowerCase() ?? ''
+    if (!NEWTAB_IMAGE_EXTS.includes(ext) || (await fs.stat(filePaths[0])).size > NEWTAB_IMAGE_MAX_BYTES) return null
+    await removeBackgroundFiles()
+    await fs.copyFile(filePaths[0], bgFile(ext))
+    store.set('settings.newTabBg', 'image')
+    const mime = ext === 'jpg' ? 'jpeg' : ext
+    return `data:image/${mime};base64,${(await fs.readFile(bgFile(ext))).toString('base64')}`
+  })
+  ipcMain.handle('newtab:remove-background', async () => {
+    await removeBackgroundFiles()
+    if (getSettings().newTabBg === 'image') store.set('settings.newTabBg', 'default')
+  })
+
+  ipcMain.on('browser:visit', (_e, profileId: unknown, url: unknown, title: unknown) => {
+    if (getSettings().saveHistory && knownProfile(profileId)) browserData.recordVisit(profileId, text(url), text(title, 300))
+  })
+  ipcMain.on('browser:visit-title', (_e, profileId: unknown, url: unknown, title: unknown) => {
+    if (getSettings().saveHistory && knownProfile(profileId)) browserData.updateVisitTitle(profileId, text(url), text(title, 300))
+  })
+  ipcMain.handle('browser:history', (_e, profileId: unknown, query: unknown, limit: unknown) =>
+    knownProfile(profileId) ? browserData.listHistory(profileId, text(query, 200), Math.min(Number(limit) || 300, 1000)) : []
+  )
+  ipcMain.handle('browser:history-delete', (_e, ids: unknown) => {
+    if (Array.isArray(ids)) browserData.deleteHistory(ids.filter((x): x is string => typeof x === 'string'))
+  })
+  ipcMain.handle('browser:history-clear', (_e, profileId: unknown, since: unknown) => {
+    if (profileId === null || knownProfile(profileId)) browserData.clearHistory(profileId, Math.max(0, Number(since) || 0))
+  })
+  ipcMain.handle('browser:top-sites', (_e, profileId: unknown) => (knownProfile(profileId) ? browserData.topSites(profileId, 8) : []))
+  ipcMain.handle('browser:suggest-local', (_e, profileId: unknown, query: unknown) =>
+    knownProfile(profileId) ? browserData.suggestLocal(profileId, text(query, 200)) : []
+  )
+  ipcMain.handle('browser:suggest-remote', (_e, query: unknown) => {
+    const { searchSuggestions, searchEngine } = getSettings()
+    return searchSuggestions ? remoteSuggestions(searchEngine, text(query, 200)) : []
+  })
+  ipcMain.handle('browser:session-get', () => browserData.getSession())
+  ipcMain.on('browser:session-save', (_e, tabs: unknown) => browserData.saveSession(tabs))
+  ipcMain.on('browser:view-active', (_e, active: unknown) => {
+    browserViewActive = active === true
+  })
+  // Al cerrarse la última pestaña privada del perfil, su sesión (en memoria) se vacía.
+  ipcMain.handle('browser:end-private', async (_e, profileId: unknown) => {
+    if (!knownProfile(profileId)) return
+    const ses = session.fromPartition(partitionFor(profileId, PRIVATE_TAB_INSTANCE_ID))
+    await Promise.all([ses.clearStorageData(), ses.clearCache(), ses.closeAllConnections()]).catch(() => undefined)
+  })
+  // Cookies y datos de sitios de las pestañas de navegador de todos los perfiles.
+  ipcMain.handle('browser:clear-site-data', async () => {
+    for (const p of store.get('profiles')) {
+      const ses = session.fromPartition(partitionFor(p.id, BROWSER_TAB_INSTANCE_ID))
+      await Promise.all([ses.clearStorageData(), ses.clearCache()]).catch(() => undefined)
+    }
+  })
+
+  ipcMain.handle('downloads:list', () => downloads.listDownloads())
+  ipcMain.handle('downloads:open', (_e, id: unknown) => typeof id === 'string' && downloads.openDownload(id))
+  ipcMain.handle('downloads:show', (_e, id: unknown) => typeof id === 'string' && downloads.showDownload(id))
+  ipcMain.handle('downloads:cancel', (_e, id: unknown) => typeof id === 'string' && downloads.cancelDownload(id))
+  ipcMain.handle('downloads:remove', (_e, id: unknown) => typeof id === 'string' && downloads.removeDownload(id))
+  ipcMain.handle('downloads:clear', () => downloads.clearFinishedDownloads())
+  ipcMain.handle('downloads:pick-folder', async () => {
+    if (!mainWindow) return null
+    const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, { title: tr('dialog.downloadFolder.title'), properties: ['openDirectory', 'createDirectory'] })
+    if (canceled || filePaths.length === 0) return null
+    store.set('settings.downloadFolder', filePaths[0])
+    return filePaths[0]
   })
 
   ipcMain.handle('catalog:get', () => CATALOG)
@@ -888,58 +1103,77 @@ function registerGlobalShortcuts(): void {
 // bandeja, dos procesos escribiendo a la vez sobre la misma sesión de Chromium en disco
 // (mismo perfil de WhatsApp/Gmail/etc) puede corromperla y causar cierres de sesión
 // o comportamientos erráticos sin motivo aparente.
-const gotSingleInstanceLock = app.requestSingleInstanceLock() && !anotherInstanceIsAlive()
+function startApp(): void {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock() && !anotherInstanceIsAlive()
 
-if (!gotSingleInstanceLock) {
-  app.releaseSingleInstanceLock()
-  app.quit()
+  if (!gotSingleInstanceLock) {
+    app.releaseSingleInstanceLock()
+    app.quit()
+  } else {
+    writeOwnPidFile()
+    installCrashLogging()
+    app.on('second-instance', () => showWindow('second-instance'))
+
+    app.whenReady().then(() => {
+      app.userAgentFallback = sanitizedUserAgent()
+      // Sin esto, en Windows las notificaciones salen con otro nombre y no se pueden activar al pulsarlas.
+      if (process.platform === 'win32') app.setAppUserModelId('com.socialite.app')
+      ensureActiveProfile()
+      // Limpieza de caché y de restos de redes borradas, en paralelo a abrir la ventana. Las
+      // redes esperan a que acabe (máx. 8 s) antes de abrir su sesión.
+      let cleanupRunning = true
+      startupCleanupDone = Promise.race([
+        startupCleanup(getSettings().cacheLimitMB, store.get('profiles'), BROWSER_TAB_INSTANCE_ID, () => cleanupRunning).catch((err) =>
+          console.warn('[Socialite] limpieza de caché:', err)
+        ),
+        new Promise((resolve) => setTimeout(resolve, 8000))
+      ]).then(() => {
+        cleanupRunning = false
+      })
+      applyLoginItemSettings()
+      createWindow()
+      createTray()
+      registerIpc()
+      registerGlobalShortcuts()
+      migrateInlineCustomIcons()
+      onServiceIconsChanged(() => mainWindow?.webContents.send('icons:changed'))
+      void syncServiceIcons()
+      // Reintenta cada 15 min por si se añadió una red sin conexión.
+      setInterval(() => void syncServiceIcons(), 15 * 60_000).unref()
+      updater.startAutoUpdateChecks()
+
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow()
+        else showWindow('activate')
+      })
+    })
+
+    app.on('before-quit', () => { isQuitting = true })
+
+    app.on('will-quit', () => {
+      browserData.flushBrowserData()
+      globalShortcut.unregisterAll()
+      removeOwnPidFile()
+    })
+
+    app.on('window-all-closed', () => {
+      if (process.platform !== 'darwin') app.quit()
+    })
+  }
+}
+
+// "socialite --update" se queda en la terminal: ni ventana, ni bandeja, ni candado de
+// instancia única (la app puede estar abierta mientras tanto).
+if (process.platform === 'linux' && process.argv.includes(UPDATE_ARG)) {
+  app.disableHardwareAcceleration()
+  void app
+    .whenReady()
+    .then(() => updater.runUpdateCommand())
+    .catch((err) => {
+      console.error(err)
+      return 1
+    })
+    .then((code) => app.exit(code))
 } else {
-  writeOwnPidFile()
-  installCrashLogging()
-  app.on('second-instance', () => showWindow('second-instance'))
-
-  app.whenReady().then(() => {
-    app.userAgentFallback = sanitizedUserAgent()
-    // Sin esto, en Windows las notificaciones salen con otro nombre y no se pueden activar al pulsarlas.
-    if (process.platform === 'win32') app.setAppUserModelId('com.socialite.app')
-    ensureActiveProfile()
-    // Limpieza de caché y de restos de redes borradas, en paralelo a abrir la ventana. Las
-    // redes esperan a que acabe (máx. 8 s) antes de abrir su sesión.
-    let cleanupRunning = true
-    startupCleanupDone = Promise.race([
-      startupCleanup(getSettings().cacheLimitMB, store.get('profiles'), BROWSER_TAB_INSTANCE_ID, () => cleanupRunning).catch((err) =>
-        console.warn('[Socialite] limpieza de caché:', err)
-      ),
-      new Promise((resolve) => setTimeout(resolve, 8000))
-    ]).then(() => {
-      cleanupRunning = false
-    })
-    applyLoginItemSettings()
-    createWindow()
-    createTray()
-    registerIpc()
-    registerGlobalShortcuts()
-    migrateInlineCustomIcons()
-    onServiceIconsChanged(() => mainWindow?.webContents.send('icons:changed'))
-    void syncServiceIcons()
-    // Reintenta cada 15 min por si se añadió una red sin conexión.
-    setInterval(() => void syncServiceIcons(), 15 * 60_000).unref()
-    updater.startAutoUpdateChecks()
-
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
-      else showWindow('activate')
-    })
-  })
-
-  app.on('before-quit', () => { isQuitting = true })
-
-  app.on('will-quit', () => {
-    globalShortcut.unregisterAll()
-    removeOwnPidFile()
-  })
-
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
-  })
+  startApp()
 }

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronUp, ChevronDown, X } from 'lucide-react'
 import { visibleWebview } from '../lib/webview'
+import { useStore } from '../state/store'
 import { useT } from '../lib/i18n'
 
-// Buscar en la página (Ctrl+F) y zoom (Ctrl +/-/0) para la red o pestaña que se está
-// viendo. Un <webview> no trae barra de búsqueda ni atajos de zoom propios.
-// Las redes nativas (Outlook) usan otra vista y quedan fuera.
+// Buscar en la página (Ctrl+F) y atajos de zoom (Ctrl +/-/0) para la red o pestaña que se
+// está viendo. Un <webview> no trae barra de búsqueda ni atajos de zoom propios.
+// En las redes nativas (Outlook) no hay búsqueda.
 export default function PageTools(): JSX.Element | null {
   const t = useT()
   const [open, setOpen] = useState(false)
@@ -27,22 +28,23 @@ export default function PageTools(): JSX.Element | null {
   useEffect(() => {
     function onAction(e: Event): void {
       const action = (e as CustomEvent<string>).detail
-      const wv = visibleWebview()
-      if (!wv) return
-      if (action === 'find') {
-        targetRef.current = wv
-        setOpen(true)
-        setTimeout(() => inputRef.current?.select(), 0)
+      if (action !== 'find') {
+        // El zoom lo lleva el proceso principal (ver main/zoom.ts).
+        const s = useStore.getState()
+        const zoomAction = action === 'zoom-in' ? 'in' : action === 'zoom-out' ? 'out' : 'reset'
+        if (s.mainView === 'service') {
+          if (s.activeInstanceId) window.socialite.changeZoom({ instanceId: s.activeInstanceId }, zoomAction)
+          return
+        }
+        const wcId = s.browserTabs.find((x) => x.id === s.activeBrowserTabId)?.wcId
+        if (wcId !== undefined) window.socialite.changeZoom({ wcId }, zoomAction)
         return
       }
-      try {
-        const level = wv.getZoomLevel()
-        if (action === 'zoom-in') wv.setZoomLevel(Math.min(level + 0.5, 4))
-        if (action === 'zoom-out') wv.setZoomLevel(Math.max(level - 0.5, -3))
-        if (action === 'zoom-reset') wv.setZoomLevel(0)
-      } catch {
-        /* webview aún sin cargar */
-      }
+      const wv = visibleWebview()
+      if (!wv) return
+      targetRef.current = wv
+      setOpen(true)
+      setTimeout(() => inputRef.current?.select(), 0)
     }
     window.addEventListener('socialite:page-action', onAction)
     return () => window.removeEventListener('socialite:page-action', onAction)

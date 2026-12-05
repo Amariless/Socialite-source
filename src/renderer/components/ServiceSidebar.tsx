@@ -5,12 +5,13 @@ import { getCatalogEntry } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import type { CatalogService, DarkMode, ServiceInstance } from '../../shared/types'
-import { ProfileIcon } from '../profileIcons'
 import { useT, profileLabel } from '../lib/i18n'
 
 const MIN_WIDTH = 200
 const MAX_WIDTH = 440
 const COLLAPSED_WIDTH = 60
+// Debe coincidir con --rail-w de global.css.
+const RAIL_WIDTH = 64
 
 export default function ServiceSidebar(): JSX.Element {
   const t = useT()
@@ -43,13 +44,19 @@ export default function ServiceSidebar(): JSX.Element {
     setContextMenuOpen(menu !== null)
   }, [menu, setContextMenuOpen])
 
+  // La barra de título alinea las pestañas con el borde de este panel.
+  const shownWidth = collapsed ? COLLAPSED_WIDTH : width
+  useEffect(() => {
+    document.documentElement.style.setProperty('--sidebar-w', `${shownWidth}px`)
+  }, [shownWidth])
+
   // El redimensionado usa un overlay a pantalla completa (en vez de escuchar
   // mousemove/mouseup en window) porque el <webview> corre en su propio proceso: en
   // cuanto el cursor pasa por encima suyo, esos eventos dejan de llegar a la ventana
   // principal y el arrastre se queda "pegado". El overlay, al estar por delante en el
   // apilamiento, intercepta el ratón todo el tiempo mientras se arrastra.
   function onResizeMove(e: React.MouseEvent): void {
-    const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, e.clientX - 76 /* ancho del riel de perfiles */))
+    const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, e.clientX - RAIL_WIDTH))
     setWidth(next)
   }
 
@@ -165,9 +172,17 @@ export default function ServiceSidebar(): JSX.Element {
         label: t('sb.remove'),
         icon: Trash2,
         danger: true,
-        onClick: () => {
-          if (activeInstanceId === instance.instanceId) setActiveInstance(null)
-          window.socialite.removeService(profile.id, instance.instanceId)
+        onClick: async () => {
+          const name = instance.customName || entry?.name || ''
+          const ok = await confirmAction({
+            title: t('sb.removeTitle', { name }),
+            message: t('sb.removeMsg'),
+            confirmLabel: t('sb.removeConfirm'),
+            danger: true
+          })
+          if (!ok) return
+          if (useStore.getState().activeInstanceId === instance.instanceId) setActiveInstance(null)
+          await window.socialite.removeService(profile.id, instance.instanceId)
         }
       }
     ]
@@ -178,12 +193,9 @@ export default function ServiceSidebar(): JSX.Element {
   }
 
   return (
-    <div className={`sidebar${collapsed ? ' collapsed' : ''}${isResizing ? ' resizing' : ''}`} style={{ width: collapsed ? COLLAPSED_WIDTH : width }}>
+    <div className={`sidebar${collapsed ? ' collapsed' : ''}${isResizing ? ' resizing' : ''}`} style={{ width: shownWidth }}>
       <div className="sidebar-header">
-        <div className="sidebar-profile-name">
-          <ProfileIcon name={profile.icon} size={17} color={profile.color} />
-          <span>{profileLabel(profile, t)}</span>
-        </div>
+        <div className="sidebar-profile-name">{profileLabel(profile, t)}</div>
         <button
           className="toolbar-icon-btn sidebar-collapse-btn"
           title={collapsed ? t('sb.expand') : t('sb.collapse')}

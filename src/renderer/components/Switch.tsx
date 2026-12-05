@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 
 // El nombre accesible del interruptor es la etiqueta de la fila de ajustes donde está
-// (ver Row en SettingsModal): sin esto un lector de pantalla solo anunciaría "interruptor".
+// (ver Row en SettingsView): sin esto un lector de pantalla solo anunciaría "interruptor".
 export const SwitchLabelContext = createContext<string | undefined>(undefined)
 
 export default function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }): JSX.Element {

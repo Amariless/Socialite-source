@@ -1,11 +1,17 @@
 import { useState } from 'react'
+import { X, Ellipsis, ChevronUp } from 'lucide-react'
 import type { Profile } from '../../shared/types'
 import { useStore } from '../state/store'
 import { PROFILE_ICON_KEYS, COLOR_ICON_KEYS, DEFAULT_PROFILE_ICON, ProfileIcon, colorIconKey } from '../profileIcons'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 import { useT, profileLabel } from '../lib/i18n'
 
 const COLOR_PRESETS = ['#6C5CE7', '#0094FF', '#22C55E', '#F5A524', '#FF4D4F', '#EC4899', '#14B8A6', '#8B5CF6']
+// Iconos que se ven sin desplegar: dos filas contando el botón "Más".
+const COMMON_ICONS = 15
+
+type IconSet = 'line' | 'color'
 
 export default function ProfileModal({
   profile,
@@ -15,6 +21,8 @@ export default function ProfileModal({
   onClose: () => void
 }): JSX.Element {
   useEscapeClose(onClose)
+  const trapRef = useFocusTrap<HTMLDivElement>()
+  const confirmAction = useStore((s) => s.confirmAction)
   const t = useT()
   const shownName = profile ? profileLabel(profile, t) : ''
   const [name, setName] = useState(shownName)
@@ -22,6 +30,14 @@ export default function ProfileModal({
   const [color, setColor] = useState(profile?.color ?? COLOR_PRESETS[0])
   const [saving, setSaving] = useState(false)
   const state = useStore((s) => s.state)
+  const lineValues: string[] = [...PROFILE_ICON_KEYS]
+  const colorValues: string[] = COLOR_ICON_KEYS.map(colorIconKey)
+  const [iconSet, setIconSet] = useState<IconSet>(() => (colorValues.includes(icon) ? 'color' : 'line'))
+  const [allIcons, setAllIcons] = useState(false)
+  const set = iconSet === 'line' ? lineValues : colorValues
+  const common = set.slice(0, COMMON_ICONS)
+  // El elegido siempre está a la vista, aunque no sea de los comunes.
+  const shownIcons = allIcons ? set : set.includes(icon) && !common.includes(icon) ? [...common.slice(0, -1), icon] : common
 
   async function save(): Promise<void> {
     if (!name.trim()) return
@@ -41,15 +57,20 @@ export default function ProfileModal({
   async function remove(): Promise<void> {
     if (!profile) return
     if (state.profiles.length <= 1) return
+    const ok = await confirmAction({ title: t('rail.deleteTitle', { name: shownName }), message: t('rail.deleteMsg'), confirmLabel: t('rail.delete'), danger: true })
+    if (!ok) return
     await window.socialite.deleteProfile(profile.id)
     onClose()
   }
 
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
-      <div className="modal-card" style={{ width: 460 }} role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={trapRef} className="modal-card" style={{ width: 460 }} role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2 id="profile-modal-title">{profile ? t('pm.edit') : t('pm.new')}</h2>
+          <button className="toolbar-icon-btn" style={{ marginLeft: 'auto' }} onClick={onClose} aria-label={t('common.close')}>
+            <X size={16} />
+          </button>
         </div>
         <div className="modal-body">
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 20 }}>
@@ -78,66 +99,37 @@ export default function ProfileModal({
             />
           </div>
 
-          <label className="settings-row-label" style={{ display: 'block', marginBottom: 8 }}>
-            {t('pm.icon')}
-          </label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 6, marginBottom: 16 }}>
-            {PROFILE_ICON_KEYS.map((key) => (
-              <button
-                key={key}
-                onClick={() => setIcon(key)}
-                className="btn-secondary"
-                title={key}
-                aria-label={t('pm.iconAria', { key })}
-                aria-pressed={icon === key}
-                style={{
-                  aspectRatio: '1',
-                  borderRadius: 10,
-                  padding: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderColor: icon === key ? color : undefined,
-                  borderWidth: icon === key ? 2 : 1,
-                  background: icon === key ? `${color}18` : undefined
-                }}
-              >
-                <ProfileIcon name={key} size={17} color={icon === key ? color : undefined} />
-              </button>
-            ))}
+          <div className="pm-icons-head">
+            <span className="settings-row-label">{t('pm.icon')}</span>
+            <div className="segmented" role="group" aria-label={t('pm.icon')}>
+              {(['line', 'color'] as const).map((kind) => (
+                <button key={kind} aria-pressed={iconSet === kind} onClick={() => setIconSet(kind)}>
+                  {t(kind === 'line' ? 'pm.iconsLine' : 'pm.iconsColor')}
+                </button>
+              ))}
+            </div>
           </div>
-
-          <label className="settings-row-label" style={{ display: 'block', marginBottom: 8 }}>
-            {t('pm.colorIcons')}
-          </label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 6, marginBottom: 20 }}>
-            {COLOR_ICON_KEYS.map((key) => {
-              const value = colorIconKey(key)
-              const selected = icon === value
+          <div className="pm-icons" style={{ '--pick': color } as React.CSSProperties}>
+            {shownIcons.map((value) => {
+              const key = value.replace(/^.*:/, '')
               return (
                 <button
-                  key={key}
+                  key={value}
+                  className="pm-icon"
                   onClick={() => setIcon(value)}
-                  className="btn-secondary"
                   title={key}
-                  aria-label={t('pm.colorIconAria', { key })}
-                  aria-pressed={selected}
-                  style={{
-                    aspectRatio: '1',
-                    borderRadius: 10,
-                    padding: 4,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderColor: selected ? color : undefined,
-                    borderWidth: selected ? 2 : 1,
-                    background: selected ? `${color}18` : undefined
-                  }}
+                  aria-label={t(iconSet === 'line' ? 'pm.iconAria' : 'pm.colorIconAria', { key })}
+                  aria-pressed={icon === value}
                 >
-                  <ProfileIcon name={value} size={20} />
+                  <ProfileIcon name={value} size={iconSet === 'line' ? 17 : 20} color={iconSet === 'line' && icon === value ? color : undefined} />
                 </button>
               )
             })}
+            {set.length > COMMON_ICONS && (
+              <button className="pm-icon pm-icon-more" onClick={() => setAllIcons((v) => !v)} title={t(allIcons ? 'pm.less' : 'pm.more')} aria-label={t(allIcons ? 'pm.less' : 'pm.more')} aria-expanded={allIcons}>
+                {allIcons ? <ChevronUp size={17} /> : <Ellipsis size={17} />}
+              </button>
+            )}
           </div>
 
           <label className="settings-row-label" style={{ display: 'block', marginBottom: 8 }}>

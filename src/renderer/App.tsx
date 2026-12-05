@@ -1,13 +1,16 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore, useActiveProfile } from './state/store'
 import TitleBar from './components/TitleBar'
 import ProfileRail from './components/ProfileRail'
 import ServiceSidebar from './components/ServiceSidebar'
 import MainArea from './components/MainArea'
 import AddServiceModal from './components/AddServiceModal'
-import SettingsModal from './components/SettingsModal'
+import SettingsView from './components/SettingsView'
 import CommandPalette from './components/CommandPalette'
 import ConfirmDialog from './components/ConfirmDialog'
+import UpdateNotice from './components/UpdateNotice'
+import BookmarksModal from './components/BookmarksModal'
+import HistoryModal from './components/HistoryModal'
 import { navigateHistory } from './lib/webview'
 import { useLang, useT } from './lib/i18n'
 
@@ -23,18 +26,33 @@ export default function App(): JSX.Element {
   const openSettings = useStore((s) => s.openSettings)
   const commandPaletteOpen = useStore((s) => s.commandPaletteOpen)
   const openCommandPalette = useStore((s) => s.openCommandPalette)
+  const panel = useStore((s) => s.panel)
+  const setPanel = useStore((s) => s.setPanel)
   const activeProfile = useActiveProfile()
 
   useEffect(() => {
     init()
   }, [init])
 
+  // Marco de la ventana: esquinas redondeadas en Linux (la ventana es transparente allí)
+  // y sin borde ni esquinas mientras está maximizada.
+  const [maximized, setMaximized] = useState(false)
+  useEffect(() => {
+    window.socialite.isMaximized().then(setMaximized)
+    return window.socialite.onMaximizedChanged(setMaximized)
+  }, [])
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('round-corners', window.socialite.platform === 'linux')
+    root.classList.toggle('window-flat', maximized)
+  }, [maximized])
+
   // Un enlace externo abierto desde cualquier red (WhatsApp, Discord, Gmail…) llega
   // aquí y se abre como una pestaña de navegador normal, cambiando la vista principal
   // a "navegador" — igual que si lo hubieras abierto tú mismo con el botón "+".
   useEffect(() => {
-    return window.socialite.onOpenBrowserTab((url) => {
-      useStore.getState().openNewBrowserTab(url)
+    return window.socialite.onOpenBrowserTab((url, isPrivate, profileId, background) => {
+      useStore.getState().openNewBrowserTab(url, { private: isPrivate, profileId, background })
     })
   }, [])
 
@@ -120,8 +138,11 @@ export default function App(): JSX.Element {
         <ServiceSidebar />
         <MainArea />
         {addServiceOpen && <AddServiceModal onClose={() => openAddService(false)} />}
-        {settingsOpen && <SettingsModal onClose={() => openSettings(false)} />}
+        {settingsOpen && <SettingsView onClose={() => openSettings(false)} />}
         {commandPaletteOpen && <CommandPalette onClose={() => openCommandPalette(false)} />}
+        {panel === 'bookmarks' && <BookmarksModal onClose={() => setPanel(null)} />}
+        {panel === 'history' && <HistoryModal onClose={() => setPanel(null)} />}
+        <UpdateNotice />
         <ConfirmDialog />
       </div>
     </div>

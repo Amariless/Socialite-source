@@ -19,6 +19,9 @@ function useAnyOverlayOpen(): boolean {
     (s) =>
       s.addServiceOpen ||
       s.settingsOpen ||
+      s.panel === 'bookmarks' ||
+      s.panel === 'history' ||
+      s.panel === 'tabs' ||
       s.commandPaletteOpen ||
       s.sidebarResizing ||
       s.contextMenuOpen ||
@@ -31,6 +34,7 @@ function NativeViewSlot({ profileId, instance, entry, visible, onUnread, registe
   const placeholderRef = useRef<HTMLDivElement | null>(null)
   const createdRef = useRef(false)
   const overlayOpen = useAnyOverlayOpen()
+  const noticeHeight = useStore((s) => s.updateNoticeHeight)
   // OJO: `createNativeView` es un IPC asíncrono (invoke). Si mostramos/ocultamos o
   // mandamos el tamaño ANTES de que el proceso principal termine de crear la vista
   // (aunque sea un pelín antes), esos mensajes llegan por canales distintos y pueden
@@ -97,7 +101,7 @@ function NativeViewSlot({ profileId, instance, entry, visible, onUnread, registe
     }
   }, [created, instance.instanceId])
 
-  return <div ref={placeholderRef} style={{ position: 'absolute', inset: 0 }} />
+  return <div ref={placeholderRef} style={{ position: 'absolute', inset: 0, bottom: noticeHeight ? noticeHeight + 16 : 0 }} />
 }
 
 export default memo(NativeViewSlot)

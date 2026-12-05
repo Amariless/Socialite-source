@@ -54,7 +54,7 @@ export function createNativeView(win: BrowserWindow, profileId: string, instance
     return { action: 'deny' }
   })
   attachContextMenu(view.webContents, (targetUrl) => {
-    if (/^https?:\/\//i.test(targetUrl)) win.webContents.send('browser:open-tab', targetUrl)
+    if (/^https?:\/\//i.test(targetUrl)) win.webContents.send('browser:open-tab', targetUrl, false, profileId)
   })
   // Ver el porqué en main/index.ts (mismo mecanismo para los <webview>): un clic en una
   // notificación de Gmail/Outlook hace que su página llame a algo como window.focus(),
@@ -136,6 +136,10 @@ export function destroyNativeView(win: BrowserWindow, instanceId: string): void 
   // Quitarla de la ventana no mata su proceso: hay que cerrar el WebContents, si no
   // sigue consumiendo memoria (y reproduciendo audio) hasta que el GC se acuerde.
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close()
+}
+
+export function nativeViewContents(instanceId: string): Electron.WebContents | null {
+  return views.get(instanceId)?.view.webContents ?? null
 }
 
 export function hasNativeView(instanceId: string): boolean {

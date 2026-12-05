@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Minus, Square, Copy, X } from 'lucide-react'
 import appIcon from '../../../build/icon-256.png'
+import TabStrip from './TabStrip'
 import { useT } from '../lib/i18n'
 
 export default function TitleBar(): JSX.Element {
@@ -14,8 +15,12 @@ export default function TitleBar(): JSX.Element {
 
   return (
     <div className="titlebar">
-      <img src={appIcon} alt="" className="titlebar-icon" />
-      <span className="titlebar-title">Socialite</span>
+      {/* Ocupa lo mismo que el riel y el panel: las pestañas empiezan sobre el contenido. */}
+      <div className="titlebar-brand">
+        <img src={appIcon} alt="" className="titlebar-icon" />
+        <span className="titlebar-title">Socialite</span>
+      </div>
+      <TabStrip />
       <div className="titlebar-drag-spacer" />
       <div className="titlebar-controls">
         <button className="titlebar-btn" title={t('titlebar.minimize')} aria-label={t('titlebar.minimize')} onClick={() => window.socialite.minimize()}>

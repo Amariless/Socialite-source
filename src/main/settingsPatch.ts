@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '../shared/types'
 import store from './store'
 import { detectInstalledBrowsers } from './browserDetect'
 import { isLangSetting } from '../shared/i18n'
+import { SEARCH_ENGINES, ZOOM_STEPS, isHexColor, isValidSearchTemplate } from '../shared/browser'
 
 // Último ejecutable elegido a mano con el selector de archivos (ver browser:pick-custom).
 let pickedBrowserPath: string | null = null
@@ -31,6 +32,32 @@ export function sanitizeSettingsPatch(raw: unknown): Partial<AppState['settings'
     }
     if (key === 'language') {
       if (isLangSetting(value)) out[key] = value
+      continue
+    }
+    if (key === 'searchEngine') {
+      if (value === 'custom' || SEARCH_ENGINES.some((e) => e.id === value)) out[key] = value
+      continue
+    }
+    if (key === 'customSearchUrl') {
+      if (value === '' || isValidSearchTemplate(value)) out[key] = value
+      continue
+    }
+    if (key === 'defaultZoom') {
+      if (ZOOM_STEPS.includes(value as number)) out[key] = value
+      continue
+    }
+    if (key === 'newTabBg') {
+      if (value === 'default' || value === 'image' || isHexColor(value)) out[key] = value
+      continue
+    }
+    if (key === 'startupTabs') {
+      if (value === 'blank' || value === 'restore') out[key] = value
+      continue
+    }
+    // La carpeta de descargas se elige con el selector (downloads:pick-folder); desde la
+    // interfaz solo se puede volver a la de por defecto.
+    if (key === 'downloadFolder') {
+      if (value === '') out[key] = value
       continue
     }
     if (key === 'cacheLimitMB') {

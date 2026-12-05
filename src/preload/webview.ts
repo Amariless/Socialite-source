@@ -56,15 +56,20 @@ function watchTitle(): void {
 window.addEventListener('DOMContentLoaded', watchTitle)
 if (document.readyState !== 'loading') watchTitle()
 
-// Enlaces a otro sitio → pestaña de navegador de la app, con un clic normal (no solo
-// clic derecho). No podemos confiar en window.open()/target=_blank: varias páginas
+// Enlaces a otro sitio desde una RED → pestaña de navegador de la app, con un clic normal
+// (no solo clic derecho). En las pestañas del navegador no se toca nada: allí los clics
+// son de la página, como en cualquier navegador. No podemos confiar en window.open()/target=_blank: varias páginas
 // (WhatsApp Web entre ellas) manejan el clic con su propio router en vez de dejar que
 // el enlace navegue de verdad, así que nunca llega a pedirle una ventana nueva a
 // Electron. En cambio, un clic real SIEMPRE dispara este evento del DOM — lo
 // interceptamos en fase de captura (antes de que el propio sitio lo procese) y, si el
 // enlace apunta a OTRO origen (no al propio sitio: eso sigue navegando normal, como
 // dentro de Gmail o WhatsApp), avisamos al host para que lo abra como pestaña.
-document.addEventListener(
+// La marca es BROWSER_TAB_ARG (shared/types). Se escribe tal cual porque este preload va
+// aislado (sandbox) y no puede cargar módulos aparte.
+const isBrowserTab = process.argv.includes('--socialite-browser-tab')
+
+if (!isBrowserTab) document.addEventListener(
   'click',
   (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return

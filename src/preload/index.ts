@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus, StorageUsage } from '../shared/types'
+import type { Bookmark, HistoryEntry, DownloadItem, Suggestion, SessionTab } from '../shared/browser'
+import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus, StorageUsage, ZoomAction, ZoomState, ZoomTarget } from '../shared/types'
 
 const api = {
   getState: (): Promise<AppState> => ipcRenderer.invoke('app:get-state'),
@@ -46,9 +47,17 @@ const api = {
 
   reportUnread: (instanceId: string, count: number) => ipcRenderer.send('unread:update', instanceId, count),
 
+  changeZoom: (target: ZoomTarget, action: ZoomAction) => ipcRenderer.send('zoom:change', target, action),
+  onZoomChanged: (cb: (state: ZoomState) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, state: ZoomState): void => cb(state)
+    ipcRenderer.on('zoom:changed', listener)
+    return () => ipcRenderer.removeListener('zoom:changed', listener)
+  },
+
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
-  onOpenBrowserTab: (cb: (url: string) => void): (() => void) => {
-    const listener = (_e: Electron.IpcRendererEvent, url: string): void => cb(url)
+  onOpenBrowserTab: (cb: (url: string, isPrivate: boolean, profileId?: string, background?: boolean) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, url: string, isPrivate?: boolean, profileId?: string, background?: boolean): void =>
+      cb(url, isPrivate === true, profileId, background === true)
     ipcRenderer.on('browser:open-tab', listener)
     return () => ipcRenderer.removeListener('browser:open-tab', listener)
   },
@@ -101,6 +110,7 @@ const api = {
   checkForUpdates: (): Promise<void> => ipcRenderer.invoke('update:check'),
   downloadUpdate: (): Promise<void> => ipcRenderer.invoke('update:download'),
   installUpdate: (): Promise<void> => ipcRenderer.invoke('update:install'),
+  applyUpdate: (): Promise<void> => ipcRenderer.invoke('update:apply'),
   onUpdateStatus: (cb: (status: UpdateStatus) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, status: UpdateStatus): void => cb(status)
     ipcRenderer.on('update:status', listener)
@@ -110,6 +120,65 @@ const api = {
   getStorageUsage: (): Promise<StorageUsage> => ipcRenderer.invoke('storage:usage'),
   // Sin argumentos vacía la caché de todas las redes; con una red, solo la de esa.
   clearCache: (target?: { profileId: string; instanceId: string }): Promise<void> => ipcRenderer.invoke('storage:clear', target),
+
+  // --- Navegador ---
+  platform: process.platform,
+  getBookmarks: (): Promise<Bookmark[]> => ipcRenderer.invoke('browser:bookmarks'),
+  onBookmarksChanged: (cb: (bookmarks: Bookmark[]) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, bookmarks: Bookmark[]): void => cb(bookmarks)
+    ipcRenderer.on('browser:bookmarks-changed', listener)
+    return () => ipcRenderer.removeListener('browser:bookmarks-changed', listener)
+  },
+  addBookmark: (profileId: string, url: string, title: string, favicon?: string): Promise<Bookmark | null> =>
+    ipcRenderer.invoke('browser:bookmark-add', profileId, url, title, favicon),
+  updateBookmark: (id: string, patch: { title?: string; url?: string }): Promise<void> => ipcRenderer.invoke('browser:bookmark-update', id, patch),
+  removeBookmark: (id: string): Promise<void> => ipcRenderer.invoke('browser:bookmark-remove', id),
+  importBookmarks: (profileId: string): Promise<number> => ipcRenderer.invoke('browser:bookmarks-import', profileId),
+  exportBookmarks: (profileId: string): Promise<boolean> => ipcRenderer.invoke('browser:bookmarks-export', profileId),
+  recordVisit: (profileId: string, url: string, title: string) => ipcRenderer.send('browser:visit', profileId, url, title),
+  recordVisitTitle: (profileId: string, url: string, title: string) => ipcRenderer.send('browser:visit-title', profileId, url, title),
+  getHistory: (profileId: string, query: string, limit?: number): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:history', profileId, query, limit),
+  deleteHistory: (ids: string[]): Promise<void> => ipcRenderer.invoke('browser:history-delete', ids),
+  clearHistory: (profileId: string | null, since: number): Promise<void> => ipcRenderer.invoke('browser:history-clear', profileId, since),
+  getTopSites: (profileId: string): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:top-sites', profileId),
+  suggestLocal: (profileId: string, query: string): Promise<Suggestion[]> => ipcRenderer.invoke('browser:suggest-local', profileId, query),
+  suggestRemote: (query: string): Promise<string[]> => ipcRenderer.invoke('browser:suggest-remote', query),
+  getBrowserSession: (): Promise<SessionTab[]> => ipcRenderer.invoke('browser:session-get'),
+  saveBrowserSession: (tabs: SessionTab[]) => ipcRenderer.send('browser:session-save', tabs),
+  setBrowserViewActive: (active: boolean) => ipcRenderer.send('browser:view-active', active),
+  endPrivateSession: (profileId: string): Promise<void> => ipcRenderer.invoke('browser:end-private', profileId),
+  clearBrowserSiteData: (): Promise<void> => ipcRenderer.invoke('browser:clear-site-data'),
+
+  getShortcuts: (): Promise<Bookmark[]> => ipcRenderer.invoke('browser:shortcuts'),
+  onShortcutsChanged: (cb: (shortcuts: Bookmark[]) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, shortcuts: Bookmark[]): void => cb(shortcuts)
+    ipcRenderer.on('browser:shortcuts-changed', listener)
+    return () => ipcRenderer.removeListener('browser:shortcuts-changed', listener)
+  },
+  addShortcut: (profileId: string, url: string, title: string, favicon?: string): Promise<Bookmark | null> =>
+    ipcRenderer.invoke('browser:shortcut-add', profileId, url, title, favicon),
+  updateShortcut: (id: string, patch: { title?: string; url?: string }): Promise<void> => ipcRenderer.invoke('browser:shortcut-update', id, patch),
+  removeShortcut: (id: string): Promise<void> => ipcRenderer.invoke('browser:shortcut-remove', id),
+  moveShortcut: (id: string, targetId: string): Promise<void> => ipcRenderer.invoke('browser:shortcut-move', id, targetId),
+  recordFavicon: (pageUrl: string, icon: string) => ipcRenderer.send('browser:favicon', pageUrl, icon),
+  getFavicons: (): Promise<Record<string, string>> => ipcRenderer.invoke('browser:favicons'),
+  getNewTabBackground: (): Promise<string | null> => ipcRenderer.invoke('newtab:get-background'),
+  pickNewTabBackground: (): Promise<string | null> => ipcRenderer.invoke('newtab:pick-background'),
+  removeNewTabBackground: (): Promise<void> => ipcRenderer.invoke('newtab:remove-background'),
+
+  getDownloads: (): Promise<DownloadItem[]> => ipcRenderer.invoke('downloads:list'),
+  onDownloadsChanged: (cb: (items: DownloadItem[]) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, items: DownloadItem[]): void => cb(items)
+    ipcRenderer.on('downloads:changed', listener)
+    return () => ipcRenderer.removeListener('downloads:changed', listener)
+  },
+  openDownload: (id: string): Promise<void> => ipcRenderer.invoke('downloads:open', id),
+  showDownload: (id: string): Promise<void> => ipcRenderer.invoke('downloads:show', id),
+  cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke('downloads:cancel', id),
+  removeDownload: (id: string): Promise<void> => ipcRenderer.invoke('downloads:remove', id),
+  clearDownloads: (): Promise<void> => ipcRenderer.invoke('downloads:clear'),
+  pickDownloadFolder: (): Promise<string | null> => ipcRenderer.invoke('downloads:pick-folder'),
+
   loginWithExternalBrowser: (profileId: string, url: string) => ipcRenderer.send('service:login-external-browser', profileId, url)
 }
 
