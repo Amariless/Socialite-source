@@ -2,14 +2,16 @@ import type { TKey } from '../../shared/i18n'
 import { foldText } from '../../shared/browser'
 import type { TFn } from './i18n'
 
-export type SettingsTab = 'general' | 'profiles' | 'notifications' | 'browser' | 'extensions' | 'privacy' | 'about'
+export type SettingsTab = 'general' | 'profiles' | 'notifications' | 'browser' | 'shortcuts' | 'extensions' | 'performance' | 'privacy' | 'about'
 
 export const SETTINGS_TAB_LABEL: Record<SettingsTab, TKey> = {
   general: 'set.tab.general',
   profiles: 'set.tab.profiles',
   notifications: 'set.tab.notifications',
   browser: 'set.tab.browser',
+  shortcuts: 'set.tab.shortcuts',
   extensions: 'set.tab.extensions',
+  performance: 'set.tab.performance',
   privacy: 'set.tab.privacy',
   about: 'set.tab.about'
 }
@@ -32,6 +34,10 @@ export const SETTINGS_INDEX: SettingRef[] = [
   row('general', 'set.closeToTray', 'set.closeToTray.desc'),
   row('general', 'set.spellcheck', 'set.spellcheck.desc'),
   row('general', 'set.backup', 'set.backup.desc'),
+  row('general', 'set.autoBackup', 'set.autoBackup.desc'),
+  row('general', 'set.onTop', 'set.onTop.desc'),
+  row('shortcuts', 'set.sc.title', 'set.sc.desc'),
+  row('performance', 'set.perf.title', 'set.perf.desc'),
   row('general', 'set.loginBrowser', 'set.loginBrowser.desc'),
   row('profiles', 'set.profiles.title', 'set.profiles.desc'),
   row('notifications', 'set.notif.master', 'set.notif.master.desc'),
@@ -44,6 +50,7 @@ export const SETTINGS_INDEX: SettingRef[] = [
   row('browser', 'set.bmBar'),
   row('browser', 'set.history.save'),
   row('browser', 'set.startup'),
+  row('browser', 'set.tabSleep', 'set.tabSleep.desc'),
   row('browser', 'set.browserDark', 'set.browserDark.desc'),
   row('browser', 'set.downloads.ask'),
   row('browser', 'set.downloads.folder'),

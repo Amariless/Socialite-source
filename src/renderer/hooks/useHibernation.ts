@@ -5,11 +5,12 @@ import { getCatalogEntry } from '../../shared/catalog'
 // Hibernación de redes: una red que lleva rato sin usarse y no necesita estar viva se
 // descarga de memoria (igual que cerrarla con Ctrl+W); al volver a abrirla se carga de
 // nuevo. Nunca se hiberna una red que:
-//  - tenga las notificaciones activas (si no, dejarías de recibir avisos),
+//  - tenga las notificaciones activas (si no, dejarías de recibir avisos), salvo que se
+//    haya elegido "Dormir aunque tenga avisos" para ella,
 //  - tenga mensajes sin leer, o esté reproduciendo audio/vídeo,
 //  - esté marcada como "mantener siempre activa", o se esté viendo ahora.
-// Es decir: solo las redes silenciadas o sin soporte de notificaciones (Netflix,
-// Spotify…) — las que de todos modos no te iban a avisar de nada.
+// Es decir: solas, solo las redes silenciadas o sin soporte de notificaciones (Netflix,
+// Spotify…); las demás, cuando tú lo decides.
 const lastActive = new Map<string, number>()
 const CHECK_EVERY_MS = 60_000
 
@@ -47,7 +48,7 @@ export function useHibernation(): void {
         const entry = inst ? getCatalogEntry(inst.catalogId) : undefined
         if (!inst || !entry) continue
         if (inst.keepAlive) continue
-        if (inst.notificationsEnabled && entry.notifSupport !== 'none') continue
+        if (inst.notificationsEnabled && entry.notifSupport !== 'none' && !inst.sleepWhenIdle) continue
         if ((s.unread[id] ?? 0) > 0) continue
 
         const wv = document.querySelector<Electron.WebviewTag>(`webview[data-instance="${id}"]`)

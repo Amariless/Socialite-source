@@ -12,6 +12,8 @@ import HomeScreen from './HomeScreen'
 import ServiceIcon from './ServiceIcon'
 import EmptyState from './EmptyState'
 import PageTools from './PageTools'
+import LinkPreview from './LinkPreview'
+import { displayOrder } from '../../shared/groups'
 import { navigateHistory } from '../lib/webview'
 import { toggleBookmark, tabNav } from '../lib/browser'
 import { useHibernation } from '../hooks/useHibernation'
@@ -74,12 +76,15 @@ export default function MainArea(): JSX.Element {
       const inBrowser = s.mainView === 'browser'
       const serviceMatch = /^service-(\d)$/.exec(action)
       if (serviceMatch) {
-        const list = [...(activeProfile(s.state)?.services ?? [])].sort((a, b) => a.order - b.order)
+        const list = displayOrder(activeProfile(s.state)?.services ?? [])
         const target = list[Number(serviceMatch[1]) - 1]
         if (target) s.setActiveInstance(target.instanceId)
         return
       }
       switch (action) {
+        case 'always-on-top':
+          void window.socialite.updateSettings({ alwaysOnTop: !s.state.settings.alwaysOnTop })
+          break
         case 'new-tab':
           s.openNewBrowserTab()
           break
@@ -107,7 +112,7 @@ export default function MainArea(): JSX.Element {
           if (!inBrowser) {
             // Fuera del navegador, Ctrl+Tab cicla entre las redes del perfil activo.
             const profile = activeProfile(s.state)
-            const list = [...(profile?.services ?? [])].sort((a, b) => a.order - b.order)
+            const list = displayOrder(profile?.services ?? [])
             if (list.length < 2) break
             const cur = list.findIndex((x) => x.instanceId === s.activeInstanceId)
             const delta = action === 'next-tab' ? 1 : -1
@@ -238,6 +243,7 @@ export default function MainArea(): JSX.Element {
 
       <div className="webview-stack">
         <PageTools />
+        <LinkPreview />
         {!isBrowserView && !activeInstance && <HomeScreen profile={profile} />}
         {/* Las redes abiertas de TODOS los perfiles siguen cargadas (solo se oculta lo que
             no se ve), así WhatsApp y compañía no se desconectan ni se recargan al cambiar de

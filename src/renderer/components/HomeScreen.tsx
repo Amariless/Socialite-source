@@ -8,6 +8,8 @@ import { ProfileIcon } from '../profileIcons'
 import ServiceIcon from './ServiceIcon'
 import Favicon from './Favicon'
 import { useT, profileLabel } from '../lib/i18n'
+import { displayOrder } from '../../shared/groups'
+import { effectiveCombos } from '../../shared/shortcuts'
 
 const MAX_TABS = 5
 const MAX_RECENT = 6
@@ -25,6 +27,8 @@ export default function HomeScreen({ profile }: { profile: Profile }): JSX.Eleme
   const t = useT()
   const profiles = useStore((s) => s.state.profiles)
   const unread = useStore((s) => s.unread)
+  const shortcuts = useStore((s) => s.state.settings.shortcuts)
+  const newTabCombo = effectiveCombos('new-tab', shortcuts)[0]
   const everOpened = useStore((s) => s.everOpened)
   const recentIds = useStore((s) => s.recentInstances)
   const allTabs = useStore((s) => s.browserTabs)
@@ -36,8 +40,7 @@ export default function HomeScreen({ profile }: { profile: Profile }): JSX.Eleme
   const networks = useMemo<Network[]>(
     () =>
       profiles.flatMap((p) =>
-        [...p.services]
-          .sort((a, b) => a.order - b.order)
+        displayOrder(p.services)
           .flatMap((instance) => {
             const entry = getCatalogEntry(instance.catalogId)
             return entry ? [{ profile: p, instance, entry, name: instance.customName || entry.name }] : []
@@ -102,7 +105,7 @@ export default function HomeScreen({ profile }: { profile: Profile }): JSX.Eleme
             </button>
           )}
           <button className="btn btn-secondary" onClick={() => openNewBrowserTab()}>
-            <Plus size={15} /> {t('tab.new')} <kbd>Ctrl T</kbd>
+            <Plus size={15} /> {t('tab.new')} {newTabCombo && <kbd>{newTabCombo.replace(/\+(?=.)/g, ' ')}</kbd>}
           </button>
         </div>
 
@@ -112,7 +115,7 @@ export default function HomeScreen({ profile }: { profile: Profile }): JSX.Eleme
             {shown.map((n) => {
               const count = unread[n.instance.instanceId] ?? 0
               return (
-                <button key={n.instance.instanceId} className="home-tile" aria-label={count > 0 ? t('sb.unreadAria', { name: n.name, count }) : n.name} onClick={() => void openInstance(profile.id, n.instance.instanceId)}>
+                <button key={n.instance.instanceId} className={`home-tile${everOpened.has(n.instance.instanceId) ? '' : ' asleep'}`} aria-label={count > 0 ? t('sb.unreadAria', { name: n.name, count }) : everOpened.has(n.instance.instanceId) ? n.name : t('sb.asleep', { name: n.name })} onClick={() => void openInstance(profile.id, n.instance.instanceId)}>
                   <span className="home-tile-icon">
                     <ServiceIcon service={n.entry} size={30} />
                     {count > 0 && <span className="home-badge">{count > 99 ? '99+' : count}</span>}

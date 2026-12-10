@@ -3,6 +3,8 @@ import { tr } from './i18n'
 
 // Mantiene el conteo de no leídos por instancia de servicio y actualiza
 // el badge del dock (macOS/Linux) o el overlay del icono en la barra de tareas (Windows).
+// En Linux viaja por D-Bus (LauncherEntry: KDE, Dash to Dock…) y se asocia al .desktop, que
+// por eso se declara en "desktopName" del package.json.
 const counts = new Map<string, number>()
 
 function totalCount(): number {

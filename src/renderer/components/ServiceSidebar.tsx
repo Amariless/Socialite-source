@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
-import { Plus, Search, Bell, BellOff, PanelLeftClose, PanelLeftOpen, Eraser, Moon, MoonStar, Pin, PowerOff, Power, Copy, ExternalLink, LogOut, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Plus, Search, Bell, BellOff, PanelLeftClose, PanelLeftOpen, Eraser, Moon, MoonStar, Pin, PowerOff, Power, Copy, ExternalLink, LogOut, Trash2, Paintbrush, FolderPlus, Folder, FolderMinus, ChevronDown, Pencil } from 'lucide-react'
 import { useStore, useActiveProfile } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import ServiceIcon from './ServiceIcon'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
+import TextDialog from './TextDialog'
+import { displayOrder, groupNames, sidebarBlocks } from '../../shared/groups'
+import { MAX_CUSTOM_CSS, MAX_GROUP_NAME } from '../../shared/types'
 import type { CatalogService, DarkMode, ServiceInstance } from '../../shared/types'
 import { useT, profileLabel } from '../lib/i18n'
 
@@ -12,6 +15,20 @@ const MAX_WIDTH = 440
 const COLLAPSED_WIDTH = 60
 // Debe coincidir con --rail-w de global.css.
 const RAIL_WIDTH = 64
+
+// Grupos plegados (solo es cómo se ve la barra: se recuerda en este equipo).
+const COLLAPSED_KEY = 'socialite.collapsedGroups'
+
+function readCollapsedGroups(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
+    return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+type Dialog = { kind: 'css' | 'group'; instance: ServiceInstance } | { kind: 'rename'; group: string }
 
 export default function ServiceSidebar(): JSX.Element {
   const t = useT()
@@ -33,6 +50,10 @@ export default function ServiceSidebar(): JSX.Element {
 
   const [menu, setMenu] = useState<{ x: number; y: number; instance: ServiceInstance } | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
+  const [groupMenu, setGroupMenu] = useState<{ x: number; y: number; group: string } | null>(null)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [closedGroups, setClosedGroups] = useState(readCollapsedGroups)
+  const unread = useStore((s) => s.unread)
   const [width, setWidth] = useState(savedWidth || 256)
   const [isResizing, setIsResizing] = useState(false)
 
@@ -41,8 +62,9 @@ export default function ServiceSidebar(): JSX.Element {
   }, [savedWidth, isResizing])
 
   useEffect(() => {
-    setContextMenuOpen(menu !== null)
-  }, [menu, setContextMenuOpen])
+    // Menús y ventanas: las vistas nativas (Outlook) se ocultan para no taparlos.
+    setContextMenuOpen(menu !== null || groupMenu !== null || dialog !== null)
+  }, [menu, groupMenu, dialog, setContextMenuOpen])
 
   // La barra de título alinea las pestañas con el borde de este panel.
   const shownWidth = collapsed ? COLLAPSED_WIDTH : width
@@ -74,28 +96,104 @@ export default function ServiceSidebar(): JSX.Element {
     })
   }
 
+  // Al moverse a otro grupo con el teclado la fila se vuelve a crear: el foco tiene que
+  // seguir en ella cuando llegue el estado nuevo.
+  const refocus = useRef<string | null>(null)
+  const refocusTimer = useRef(0)
+  useEffect(() => {
+    if (refocus.current) document.querySelector<HTMLElement>(`[data-service="${refocus.current}"]`)?.focus()
+  }, [profile?.services])
+
   if (!profile) return <div className="sidebar" />
 
-  const services = [...profile.services].sort((a, b) => a.order - b.order)
+  const blocks = sidebarBlocks(profile.services)
+  const services = displayOrder(profile.services)
+  const groups = groupNames(profile.services)
 
-  async function reorder(fromId: string, toId: string): Promise<void> {
-    if (!profile || fromId === toId) return
-    const ids = services.map((s) => s.instanceId)
-    const from = ids.indexOf(fromId)
-    const to = ids.indexOf(toId)
-    ids.splice(to, 0, ids.splice(from, 1)[0])
+  const setGroup = (instanceId: string, group: string): Promise<unknown> => window.socialite.updateService(profile.id, instanceId, { group })
+
+  // Guarda el orden nuevo y, si hace falta, el grupo en el que queda la red.
+  async function arrange(instanceId: string, group: string, ids: string[]): Promise<void> {
+    if (!profile) return
+    const current = services.find((s) => s.instanceId === instanceId)
+    if (current && (current.group ?? '') !== group) await setGroup(instanceId, group)
     await window.socialite.reorderServices(profile.id, ids)
   }
 
-  // Alternativa de teclado al arrastre: Alt+↑ / Alt+↓ sobre una red la mueve en la lista.
-  async function moveBy(instanceId: string, delta: number): Promise<void> {
-    if (!profile) return
-    const ids = services.map((x) => x.instanceId)
-    const from = ids.indexOf(instanceId)
-    const to = from + delta
-    if (from < 0 || to < 0 || to >= ids.length) return
+  // Soltar una red sobre otra: ocupa su sitio y entra en su grupo (o sale del suyo).
+  async function reorder(fromId: string, toId: string): Promise<void> {
+    const ids = services.map((s) => s.instanceId)
+    const from = ids.indexOf(fromId)
+    const to = ids.indexOf(toId)
+    if (from < 0 || to < 0 || from === to) return
+    const group = services[to].group ?? ''
     ids.splice(to, 0, ids.splice(from, 1)[0])
-    await window.socialite.reorderServices(profile.id, ids)
+    await arrange(fromId, group, ids)
+  }
+
+  // Entrar en un grupo es ponerse al final del grupo: así el grupo no cambia de sitio.
+  async function joinGroup(instanceId: string, group: string): Promise<void> {
+    const ids = services.map((s) => s.instanceId).filter((id) => id !== instanceId)
+    const last = services.filter((s) => s.group === group && s.instanceId !== instanceId).pop()
+    if (!last) return void (await setGroup(instanceId, group))
+    ids.splice(ids.indexOf(last.instanceId) + 1, 0, instanceId)
+    await arrange(instanceId, group, ids)
+  }
+
+  // Alternativa de teclado al arrastre: Alt+↑ / Alt+↓ sobre una red la mueve en la lista.
+  async function moveBy(instanceId: string, delta: -1 | 1): Promise<void> {
+    const b = blocks.findIndex((block) => block.members.some((m) => m.instanceId === instanceId))
+    if (b < 0) return
+    const { group, members } = blocks[b]
+    const i = members.findIndex((m) => m.instanceId === instanceId)
+    const next = blocks.map((block) => block.members.map((m) => m.instanceId))
+    let nextGroup = group ?? ''
+    if (group !== null) {
+      // Dentro del grupo se intercambia; en el borde, solo se sale del grupo.
+      if (members[i + delta]) [next[b][i], next[b][i + delta]] = [next[b][i + delta], next[b][i]]
+      else nextGroup = ''
+    } else {
+      const neighbor = blocks[b + delta]
+      if (!neighbor) return
+      // Un grupo abierto se recorre por dentro; uno plegado se salta entero.
+      if (neighbor.group !== null && !closedGroups.includes(groupKey(neighbor.group))) nextGroup = neighbor.group
+      else [next[b], next[b + delta]] = [next[b + delta], next[b]]
+    }
+    window.clearTimeout(refocusTimer.current)
+    refocus.current = instanceId
+    await arrange(instanceId, nextGroup, next.flat())
+    window.clearTimeout(refocusTimer.current)
+    refocusTimer.current = window.setTimeout(() => (refocus.current = null), 500)
+  }
+
+  const groupKey = (group: string): string => `${profile.id}/${group}`
+
+  function toggleGroup(group: string): void {
+    const key = groupKey(group)
+    const next = closedGroups.includes(key) ? closedGroups.filter((k) => k !== key) : [...closedGroups, key]
+    setClosedGroups(next)
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next))
+  }
+
+  // Renombrar o deshacer un grupo es cambiarlo en todas sus redes (una a una: cada
+  // cambio relee lo guardado).
+  async function regroup(group: string, next: string): Promise<void> {
+    if (next === group) return
+    // Un grupo plegado sigue plegado con su nombre nuevo.
+    if (closedGroups.includes(groupKey(group))) {
+      const keys = closedGroups.filter((k) => k !== groupKey(group) && k !== groupKey(next))
+      if (next) keys.push(groupKey(next))
+      setClosedGroups(keys)
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify(keys))
+    }
+    for (const s of services.filter((x) => x.group === group)) await setGroup(s.instanceId, next)
+  }
+
+  function groupMenuItems(group: string): ContextMenuItem[] {
+    return [
+      { label: t('sb.groupRename'), icon: Pencil, onClick: () => setDialog({ kind: 'rename', group }) },
+      { label: t('sb.groupUngroup'), icon: FolderMinus, onClick: () => void regroup(group, '') }
+    ]
   }
 
   function openMenuFor(e: React.MouseEvent, instance: ServiceInstance): void {
@@ -126,12 +224,36 @@ export default function ServiceSidebar(): JSX.Element {
         checked: dark === 'force',
         onClick: () => setDark(dark === 'force' ? 'off' : 'force')
       },
+      // "Siempre activa" y "dormir aunque avise" se excluyen.
       {
         label: instance.keepAlive ? t('sb.keepOff') : t('sb.keepOn'),
         icon: instance.keepAlive ? PowerOff : Pin,
         checked: !!instance.keepAlive,
-        onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { keepAlive: !instance.keepAlive })
+        separatorBefore: true,
+        onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { keepAlive: !instance.keepAlive, sleepWhenIdle: false })
       },
+      // Las silenciadas o sin avisos ya se duermen solas.
+      ...(instance.notificationsEnabled && entry?.notifSupport !== 'none'
+        ? [
+            {
+              label: t('sb.sleepIdle'),
+              icon: MoonStar,
+              checked: !!instance.sleepWhenIdle,
+              disabled: !useStore.getState().state.settings.hibernateAfterMinutes,
+              onClick: () => window.socialite.updateService(profile.id, instance.instanceId, { sleepWhenIdle: !instance.sleepWhenIdle, keepAlive: false })
+            }
+          ]
+        : []),
+      { label: t('sb.css'), icon: Paintbrush, checked: !!instance.customCss, onClick: () => setDialog({ kind: 'css', instance }) },
+      ...groups.map((group, i) => ({
+        label: t('sb.groupMove', { name: group }),
+        icon: Folder,
+        checked: instance.group === group,
+        separatorBefore: i === 0,
+        onClick: () => void joinGroup(instance.instanceId, group)
+      })),
+      { label: t('sb.groupNew'), icon: FolderPlus, separatorBefore: groups.length === 0, onClick: () => setDialog({ kind: 'group', instance }) },
+      ...(instance.group ? [{ label: t('sb.groupRemove'), icon: FolderMinus, onClick: () => void setGroup(instance.instanceId, '') }] : []),
       {
         label: t('sb.duplicate'),
         icon: Copy,
@@ -147,6 +269,7 @@ export default function ServiceSidebar(): JSX.Element {
         label: t('sb.unload'),
         icon: Power,
         separatorBefore: true,
+        disabled: !useStore.getState().everOpened.has(instance.instanceId),
         onClick: () => closeService(instance.instanceId)
       },
       {
@@ -214,24 +337,55 @@ export default function ServiceSidebar(): JSX.Element {
       </button>
 
       <div className="service-list">
-        {services.map((instance) => {
-          const entry = getCatalogEntry(instance.catalogId)
-          if (!entry) return null
-          const isSelected = !isBrowserView && instance.instanceId === activeInstanceId
+        {blocks.map((block) => {
+          const closed = block.group !== null && closedGroups.includes(groupKey(block.group))
+          // Plegado, se sigue viendo la red en la que estás.
+          const shown = closed ? block.members.filter((m) => !isBrowserView && m.instanceId === activeInstanceId) : block.members
+          const pending = block.members.reduce((sum, m) => sum + (unread[m.instanceId] ?? 0), 0)
+          const group = block.group
           return (
-            <ServiceItem
-              key={instance.instanceId}
-              instance={instance}
-              entry={entry}
-              collapsed={collapsed}
-              selected={isSelected}
-              onSelect={() => setActiveInstance(instance.instanceId)}
-              onClose={() => closeService(instance.instanceId)}
-              onMenu={(e) => openMenuFor(e, instance)}
-              onDragStart={() => setDragId(instance.instanceId)}
-              onDrop={() => dragId && reorder(dragId, instance.instanceId)}
-              onMove={(delta) => moveBy(instance.instanceId, delta)}
-            />
+            // El bloque de un grupo va sangrado y separado: se ve dónde acaba.
+            <div key={group === null ? block.members[0].instanceId : `group:${group}`} className={group === null ? 'service-block' : 'service-block grouped'}>
+              {group !== null && (
+                <button
+                  className={`service-group${closed ? ' closed' : ''}`}
+                  aria-expanded={!closed}
+                  title={collapsed ? group : undefined}
+                  aria-label={t('sb.groupAria', { name: group })}
+                  onClick={() => toggleGroup(group)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setGroupMenu({ x: e.clientX, y: e.clientY, group })
+                  }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => dragId && void joinGroup(dragId, group)}
+                >
+                  <ChevronDown size={12} />
+                  <span className="service-group-name sb-label">{group}</span>
+                  {closed && pending > 0 && <span className="service-badge sb-label">{pending > 99 ? '99+' : pending}</span>}
+                </button>
+              )}
+              {shown.map((instance) => {
+                const entry = getCatalogEntry(instance.catalogId)
+                if (!entry) return null
+                const isSelected = !isBrowserView && instance.instanceId === activeInstanceId
+                return (
+                  <ServiceItem
+                    key={instance.instanceId}
+                    instance={instance}
+                    entry={entry}
+                    collapsed={collapsed}
+                    selected={isSelected}
+                    onSelect={() => setActiveInstance(instance.instanceId)}
+                    onClose={() => closeService(instance.instanceId)}
+                    onMenu={(e) => openMenuFor(e, instance)}
+                    onDragStart={() => setDragId(instance.instanceId)}
+                    onDrop={() => dragId && void reorder(dragId, instance.instanceId)}
+                    onMove={(delta) => void moveBy(instance.instanceId, delta)}
+                  />
+                )
+              })}
+            </div>
           )
         })}
       </div>
@@ -255,6 +409,25 @@ export default function ServiceSidebar(): JSX.Element {
       )}
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.instance)} onClose={() => setMenu(null)} />}
+      {groupMenu && <ContextMenu x={groupMenu.x} y={groupMenu.y} items={groupMenuItems(groupMenu.group)} onClose={() => setGroupMenu(null)} />}
+      {dialog?.kind === 'css' && (
+        <TextDialog
+          title={t('sb.cssTitle', { name: dialog.instance.customName || getCatalogEntry(dialog.instance.catalogId)?.name || '' })}
+          label={t('sb.cssHint')}
+          initial={dialog.instance.customCss ?? ''}
+          multiline
+          allowEmpty
+          maxLength={MAX_CUSTOM_CSS}
+          onSave={(customCss) => void window.socialite.updateService(profile.id, dialog.instance.instanceId, { customCss })}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'group' && (
+        <TextDialog title={t('sb.groupNew')} label={t('sb.groupName')} maxLength={MAX_GROUP_NAME} onSave={(name) => void joinGroup(dialog.instance.instanceId, name)} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'rename' && (
+        <TextDialog title={t('sb.groupRename')} label={t('sb.groupName')} initial={dialog.group} maxLength={MAX_GROUP_NAME} onSave={(name) => void regroup(dialog.group, name)} onClose={() => setDialog(null)} />
+      )}
     </div>
   )
 }
@@ -280,22 +453,26 @@ function ServiceItem({
   onMenu: (e: React.MouseEvent) => void
   onDragStart: () => void
   onDrop: () => void
-  onMove: (delta: number) => void
+  onMove: (delta: -1 | 1) => void
 }): JSX.Element {
   // Cada fila escucha solo SU contador: un mensaje nuevo en una red ya no vuelve a
   // renderizar toda la barra lateral.
   const t = useT()
   const count = useStore((s) => s.unread[instance.instanceId] ?? 0)
+  // Sin cargar: se ve apagada, y se enciende al abrirla.
+  const asleep = useStore((s) => !s.everOpened.has(instance.instanceId))
   const name = instance.customName || entry.name
+  const spoken = asleep ? t('sb.asleep', { name }) : name
   return (
     <button
       draggable
+      data-service={instance.instanceId}
       onDragStart={onDragStart}
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}
-      className={`service-item${selected ? ' active' : ''}`}
-      title={collapsed ? name : undefined}
-      aria-label={count > 0 ? t('sb.unreadAria', { name, count }) : name}
+      className={`service-item${selected ? ' active' : ''}${asleep ? ' asleep' : ''}`}
+      title={asleep ? spoken : collapsed ? name : undefined}
+      aria-label={count > 0 ? t('sb.unreadAria', { name, count }) : spoken}
       aria-current={selected ? 'page' : undefined}
       onClick={onSelect}
       onKeyDown={(e) => {
@@ -319,7 +496,7 @@ function ServiceItem({
       }}
       onContextMenu={onMenu}
     >
-      <span style={{ position: 'relative', display: 'flex', flexShrink: 0 }}>
+      <span className="service-icon-wrap">
         <ServiceIcon service={entry} />
         {collapsed && count > 0 && <span className="service-badge-dot">{count > 9 ? '9+' : count}</span>}
       </span>

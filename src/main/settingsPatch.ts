@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '../shared/types'
 import store from './store'
 import { detectInstalledBrowsers } from './browserDetect'
 import { isLangSetting } from '../shared/i18n'
+import { sanitizeShortcuts } from '../shared/shortcuts'
 import { SEARCH_ENGINES, ZOOM_STEPS, isHexColor, isValidSearchTemplate } from '../shared/browser'
 
 // Último ejecutable elegido a mano con el selector de archivos (ver browser:pick-custom).
@@ -48,6 +49,10 @@ export function sanitizeSettingsPatch(raw: unknown): Partial<AppState['settings'
     }
     if (key === 'newTabBg') {
       if (value === 'default' || value === 'image' || isHexColor(value)) out[key] = value
+      continue
+    }
+    if (key === 'shortcuts') {
+      out[key] = sanitizeShortcuts(value)
       continue
     }
     if (key === 'startupTabs') {

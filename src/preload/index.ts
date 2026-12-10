@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { Bookmark, HistoryEntry, DownloadItem, Suggestion, SessionTab } from '../shared/browser'
 import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus, StorageUsage, ZoomAction, ZoomState, ZoomTarget } from '../shared/types'
+import type { ResourceReport } from '../shared/types'
 
 const api = {
   getState: (): Promise<AppState> => ipcRenderer.invoke('app:get-state'),
@@ -66,6 +67,16 @@ const api = {
     ipcRenderer.on('shortcut:action', listener)
     return () => ipcRenderer.removeListener('shortcut:action', listener)
   },
+  // Mientras se graba un atajo en Ajustes, el proceso principal no intercepta teclas.
+  setShortcutsPaused: (paused: boolean) => ipcRenderer.send('shortcut:pause', paused),
+  // Dirección del enlace sobre el que está el ratón en una página ('' al salir).
+  onLinkHover: (cb: (url: string) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, url: string): void => cb(url)
+    ipcRenderer.on('link:hover', listener)
+    return () => ipcRenderer.removeListener('link:hover', listener)
+  },
+  getMetrics: (): Promise<ResourceReport> => ipcRenderer.invoke('metrics:get'),
+  openBackupFolder: (): Promise<void> => ipcRenderer.invoke('backup:open-folder'),
   onRequestServiceFocus: (cb: (profileId: string, instanceId: string) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, profileId: string, instanceId: string): void => cb(profileId, instanceId)
     ipcRenderer.on('service:request-focus', listener)
@@ -145,6 +156,9 @@ const api = {
   suggestRemote: (query: string): Promise<string[]> => ipcRenderer.invoke('browser:suggest-remote', query),
   getBrowserSession: (): Promise<SessionTab[]> => ipcRenderer.invoke('browser:session-get'),
   saveBrowserSession: (tabs: SessionTab[]) => ipcRenderer.send('browser:session-save', tabs),
+  // Pestañas que se duermen: su historial se guarda al descargarlas y se devuelve al despertar.
+  rememberTabHistory: (tabId: string, webContentsId: number): Promise<boolean> => ipcRenderer.invoke('tab:remember', tabId, webContentsId),
+  forgetTabHistory: (tabId: string) => ipcRenderer.send('tab:forget', tabId),
   setBrowserViewActive: (active: boolean) => ipcRenderer.send('browser:view-active', active),
   endPrivateSession: (profileId: string): Promise<void> => ipcRenderer.invoke('browser:end-private', profileId),
   clearBrowserSiteData: (): Promise<void> => ipcRenderer.invoke('browser:clear-site-data'),

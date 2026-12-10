@@ -1,7 +1,8 @@
 {
   "name": "socialite",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Socialite — todas tus redes sociales, en una sola app nativa, organizadas por perfiles.",
+  "desktopName": "socialite.desktop",
   "main": "./out/main/index.js",
   "author": "Amariles <179225926+Amariless@users.noreply.github.com>",
   "private": true,
@@ -31,7 +32,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^33.2.1",
+    "electron": "^45.6.2",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
     "flat-color-icons": "^1.1.0",
@@ -70,6 +71,9 @@
         "deb"
       ],
       "category": "Network",
+      "executableArgs": [
+        "--ozone-platform=x11"
+      ],
       "icon": "build/icon.png",
       "artifactName": "Socialite-${version}-linux-${arch}.${ext}"
     },
@@ -95,7 +99,6 @@
     ]
   },
   "allowScripts": {
-    "electron@33.4.11": true,
     "esbuild@0.21.5": true
   }
 }

@@ -25,6 +25,10 @@ export interface BrowserTab {
   audible?: boolean
   // Identificador del contenido de su <webview>, una vez cargado (para el zoom).
   wcId?: number
+  // Descargada para ahorrar memoria; se vuelve a cargar al mirarla. `savedHistory`: el
+  // proceso principal guarda su historial para devolvérselo.
+  asleep?: boolean
+  savedHistory?: boolean
   // La página no cargó (o se cerró sola): se enseña el motivo en vez de un blanco.
   error?: { kind: LoadErrorKind; code?: number; url: string }
 }
@@ -327,7 +331,7 @@ export const useStore = create<UiState>((set, get) => ({
       // siguen cargadas, pero no tiene sentido mandarte a ellas).
       const mine = new Set(activeProfile(prev.state)?.services.map((x) => x.instanceId) ?? [])
       const nextId = recentInstances.find((id) => mine.has(id) && everOpened.has(id)) ?? null
-      return { everOpened, recentInstances, unread, activeInstanceId: nextId, mainView: 'service' }
+      return { everOpened, recentInstances, unread, activeInstanceId: nextId }
     }),
   setUnread: (instanceId, count) =>
     set((prev) => (prev.unread[instanceId] === count || (count === 0 && prev.unread[instanceId] === undefined) ? prev : { unread: { ...prev.unread, [instanceId]: count } })),
@@ -415,6 +419,7 @@ export const useStore = create<UiState>((set, get) => ({
         addressDrafts: Object.fromEntries(Object.entries(prev.addressDrafts).filter(([k]) => k !== id))
       }
     })
+    window.socialite.forgetTabHistory(id)
     setTimeout(() => {
       set((prev) => ({ browserTabs: prev.browserTabs.filter((t) => !(t.id === id && t.closing)) }))
       // Si era la última pestaña privada del perfil, su sesión se vacía.
@@ -483,7 +488,7 @@ export const useStore = create<UiState>((set, get) => ({
       while (i >= 0 && prev.closedTabs[i].profileId !== current) i -= 1
       if (i < 0) return prev
       // Identificador nuevo: la original puede seguir en su animación de salida.
-      const tab: BrowserTab = { ...prev.closedTabs[i], id: nanoid(10), createdAt: Date.now(), loading: true, closing: undefined, audible: false, wcId: undefined, error: undefined }
+      const tab: BrowserTab = { ...prev.closedTabs[i], id: nanoid(10), createdAt: Date.now(), loading: true, closing: undefined, audible: false, wcId: undefined, error: undefined, asleep: undefined, savedHistory: undefined }
       const all = [...prev.browserTabs, tab]
       return {
         browserTabs: tab.pinned ? [...all.filter((t) => t.pinned), ...all.filter((t) => !t.pinned)] : all,
@@ -521,7 +526,7 @@ async function restoreBrowserSession(): Promise<void> {
   const profileIds = new Set(state.profiles.map((p) => p.id))
   const tabs: BrowserTab[] = saved
     .filter((t) => profileIds.has(t.profileId))
-    .map((t) => ({ id: nanoid(10), profileId: t.profileId, url: t.url, title: t.title, loading: true, createdAt: 0, ...(t.pinned ? { pinned: true } : {}) }))
+    .map((t) => ({ id: nanoid(10), profileId: t.profileId, url: t.url, title: t.title, favicon: t.favicon, loading: false, asleep: true, createdAt: 0, ...(t.pinned ? { pinned: true } : {}) }))
   if (tabs.length === 0) return
   // Se ven al abrir el navegador, pero la app arranca como siempre: sin nada seleccionado.
   const current = activeProfile(state)?.id ?? ''
@@ -536,7 +541,7 @@ function startSessionSaver(): void {
     timer = setTimeout(() => {
       const tabs = s.browserTabs
         .filter((t) => !t.private && !t.closing && /^https?:\/\//i.test(t.url))
-        .map((t) => ({ profileId: t.profileId, url: t.url, title: t.title, pinned: !!t.pinned }))
+        .map((t) => ({ profileId: t.profileId, url: t.url, title: t.title, pinned: !!t.pinned, favicon: t.favicon }))
       const json = JSON.stringify(tabs)
       if (json === last) return
       last = json

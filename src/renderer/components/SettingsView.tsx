@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { X, Search, LogOut, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw, Globe } from 'lucide-react'
+import { X, Search, LogOut, Settings2, Users, BellRing, Puzzle, ShieldCheck, Info, Plus, Trash2, Download, Upload, FolderInput, RefreshCw, Globe, Keyboard, Gauge, FolderOpen } from 'lucide-react'
 import { useStore } from '../state/store'
 import { getCatalogEntry } from '../../shared/catalog'
 import Switch, { SwitchLabelContext } from './Switch'
@@ -13,6 +13,9 @@ import { formatBytes } from '../lib/format'
 import { ProfileIcon } from '../profileIcons'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import ServiceIcon from './ServiceIcon'
+import ShortcutsTab from './ShortcutsTab'
+import PerformanceTab from './PerformanceTab'
+import { displayOrder } from '../../shared/groups'
 import { SETTINGS_INDEX, SETTINGS_TAB_LABEL, findSettings, type SettingRef, type SettingsTab } from '../lib/settingsIndex'
 
 const TABS: { id: SettingsTab; icon: typeof Settings2 }[] = [
@@ -20,7 +23,9 @@ const TABS: { id: SettingsTab; icon: typeof Settings2 }[] = [
   { id: 'profiles', icon: Users },
   { id: 'notifications', icon: BellRing },
   { id: 'browser', icon: Globe },
+  { id: 'shortcuts', icon: Keyboard },
   { id: 'extensions', icon: Puzzle },
+  { id: 'performance', icon: Gauge },
   { id: 'privacy', icon: ShieldCheck },
   { id: 'about', icon: Info }
 ]
@@ -143,6 +148,8 @@ export default function SettingsView({ onClose }: { onClose: () => void }): JSX.
           {tab === 'notifications' && <NotificationsTab />}
           {tab === 'browser' && <BrowserSettingsTab />}
           {tab === 'extensions' && <ExtensionsTab />}
+          {tab === 'shortcuts' && <ShortcutsTab />}
+          {tab === 'performance' && <PerformanceTab />}
           {tab === 'privacy' && <PrivacyTab />}
           {tab === 'about' && <AboutTab />}
         </div>
@@ -227,6 +234,10 @@ function GeneralTab(): JSX.Element {
         <Switch on={settings.closeToTray} onChange={(v) => update({ closeToTray: v })} />
       </Row>
 
+      <Row label={t('set.onTop')} desc={t('set.onTop.desc')}>
+        <Switch on={!!settings.alwaysOnTop} onChange={(v) => update({ alwaysOnTop: v })} />
+      </Row>
+
       <Row label={t('set.spellcheck')} desc={t('set.spellcheck.desc')}>
         <Switch on={settings.spellcheck} onChange={(v) => update({ spellcheck: v })} />
       </Row>
@@ -239,6 +250,15 @@ function GeneralTab(): JSX.Element {
           <button className="btn btn-secondary" onClick={() => window.socialite.importConfig()}>
             <Download size={14} /> {t('common.import')}
           </button>
+        </div>
+      </Row>
+
+      <Row label={t('set.autoBackup')} desc={t('set.autoBackup.desc')}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button className="btn btn-secondary" onClick={() => window.socialite.openBackupFolder()}>
+            <FolderOpen size={14} /> {t('set.autoBackup.open')}
+          </button>
+          <Switch on={!!settings.autoBackup} onChange={(v) => update({ autoBackup: v })} />
         </div>
       </Row>
 
@@ -609,6 +629,15 @@ function BrowserSettingsTab(): JSX.Element {
           <option value="restore">{t('set.startup.restore')}</option>
         </select>
       </Row>
+      <Row label={t('set.tabSleep')} desc={t('set.tabSleep.desc')}>
+        <select aria-label={t('set.tabSleep')} value={settings.tabSleepMinutes ?? 30} onChange={(e) => update({ tabSleepMinutes: Number(e.target.value) })}>
+          <option value={0}>{t('common.never')}</option>
+          <option value={15}>{t('set.hibernate.after', { n: 15 })}</option>
+          <option value={30}>{t('set.hibernate.after', { n: 30 })}</option>
+          <option value={60}>{t('set.hibernate.1h')}</option>
+          <option value={120}>{t('set.hibernate.2h')}</option>
+        </select>
+      </Row>
       <Row label={t('set.browserDark')} desc={t('set.browserDark.desc')}>
         <select className="text-input" aria-label={t('set.browserDark')} value={settings.browserDarkMode ?? 'off'} onChange={(e) => update({ browserDarkMode: e.target.value as DarkMode })}>
           <option value="off">{t('set.dark.off')}</option>
@@ -699,8 +728,7 @@ function SessionsSection(): JSX.Element {
               {profileLabel(profile, t)}
             </div>
           )}
-          {[...profile.services]
-            .sort((a, b) => a.order - b.order)
+          {displayOrder(profile.services)
             .map((instance) => {
               const entry = getCatalogEntry(instance.catalogId)
               if (!entry) return null

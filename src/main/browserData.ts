@@ -393,7 +393,13 @@ export function saveSession(tabs: unknown): void {
   load().session = tabs
     .filter((t): t is SessionTab => !!t && typeof t.url === 'string' && isRecordableUrl(t.url) && typeof t.profileId === 'string')
     .slice(0, MAX_SESSION_TABS)
-    .map((t) => ({ profileId: t.profileId, url: t.url.slice(0, 2000), title: str(t.title, 300), pinned: t.pinned === true }))
+    .map((t) => ({
+      profileId: t.profileId,
+      url: t.url.slice(0, 2000),
+      title: str(t.title, 300),
+      pinned: t.pinned === true,
+      ...(typeof t.favicon === 'string' && /^(https?:|data:image\/)/.test(t.favicon) && t.favicon.length < 4000 ? { favicon: t.favicon } : {})
+    }))
   scheduleSave()
 }
 

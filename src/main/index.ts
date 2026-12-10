@@ -9,7 +9,7 @@ import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
 import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
 import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService } from '../shared/types'
-import { BROWSER_TAB_ARG, BROWSER_TAB_INSTANCE_ID, PRIVATE_TAB_INSTANCE_ID, isFreeBrowserInstance } from '../shared/types'
+import { BROWSER_TAB_ARG, BROWSER_TAB_INSTANCE_ID, MAX_CUSTOM_CSS, MAX_GROUP_NAME, PRIVATE_TAB_INSTANCE_ID, isFreeBrowserInstance } from '../shared/types'
 import * as browserData from './browserData'
 import * as downloads from './downloads'
 import { remoteSuggestions } from './suggest'
@@ -23,7 +23,7 @@ import { attachZoom, changeZoom, onZoomChanged, reapplyZoom } from './zoom'
 import { detectInstalledBrowsers } from './browserDetect'
 import * as updater from './updater'
 import { safeHttpUrl } from './urls'
-import { browserShortcutFromInput } from './shortcuts'
+import { browserShortcutFromInput, setCustomShortcuts, setShortcutsPaused } from './shortcuts'
 import { sanitizedUserAgent } from './userAgent'
 import { getSettings } from './settings'
 import { isWithinDnd } from './dnd'
@@ -37,6 +37,12 @@ import { clearCaches, getStorageUsage, startupCleanup } from './storage'
 import { loadWindowState, trackWindowState } from './windowState'
 import { applyAutostart, HIDDEN_ARG } from './autostart'
 import { installCrashLogging, logError } from './log'
+import { X11_ARG, needsX11Restart } from './x11'
+import { hookTabWake, registerTabSleepIpc } from './tabSleep'
+import { initCustomCss, refreshCustomCss, trackCustomCss } from './customCss'
+import { backupDir, openBackupFolder, startBackups } from './backups'
+import { collectMetrics } from './metrics'
+import { spawn } from 'child_process'
 
 const UPDATE_ARG = '--update'
 
@@ -128,6 +134,20 @@ const GESTURES = new Set(['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown', 'gest
 // ¿Se está viendo el panel de navegador? Lo avisa la interfaz; decide qué atajos se interceptan.
 let browserViewActive = false
 
+// Las vistas nativas no tienen barra de búsqueda y su zoom lo lleva main/zoom.ts.
+const NOT_IN_NATIVE = /^(find|hard-reload|zoom-)/
+
+// Intercepta los atajos de la app antes de que los reciba la página con el foco, y se los
+// pasa a la interfaz.
+function forwardShortcuts(wc: Electron.WebContents, native = false): void {
+  wc.on('before-input-event', (event, input) => {
+    const action = browserShortcutFromInput(input, browserViewActive)
+    if (!action || (native && NOT_IN_NATIVE.test(action))) return
+    event.preventDefault()
+    mainWindow?.webContents.send('shortcut:action', action)
+  })
+}
+
 // Borra todo rastro de una red en un perfil: sesión (cookies, IndexedDB, caché), vista
 // nativa, insignia y registros internos. Antes solo se quitaba de la lista y los datos
 // de sesión se quedaban en disco.
@@ -164,7 +184,9 @@ const ALWAYS_ALLOWED_PERMISSIONS = ['clipboard-sanitized-write', 'fullscreen', '
 // Cámara/micrófono se auto-conceden para el catálogo curado (Discord, Teams, Meet…)
 // pero NO para las pestañas de navegador libres, que pueden ir a cualquier URL — ahí
 // cualquier sitio al que navegues obtendría cámara/mic sin ningún aviso real.
-const TRUSTED_ONLY_PERMISSIONS = ['media']
+// Compartir pantalla ('display-capture') llega aparte desde Electron 45; además de esto, antes
+// de compartir se pregunta (ver setDisplayMediaRequestHandler).
+const TRUSTED_ONLY_PERMISSIONS = ['media', 'display-capture']
 
 // profileId/instanceId de cada sesión creada, para poder ir "hacia atrás" desde un
 // webContents (p.ej. cuando gana el foco por un clic en una notificación) hasta saber
@@ -405,6 +427,8 @@ function createWindow(): void {
     // Windows 11 las redondea el sistema; en Windows no se usa transparencia porque
     // impide cambiar el tamaño de la ventana).
     transparent: process.platform === 'linux',
+    // Las dibuja la propia interfaz; desde Electron 43 el sistema las añadiría otra vez.
+    roundedCorners: process.platform !== 'linux',
     backgroundColor: process.platform === 'linux' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111218' : '#ffffff',
     icon: iconPath(),
     webPreferences: {
@@ -421,6 +445,7 @@ function createWindow(): void {
   trackWindowState(mainWindow)
 
   Menu.setApplicationMenu(null)
+  if (getSettings().alwaysOnTop) mainWindow.setAlwaysOnTop(true)
 
   // Sin esto, Chromium limita agresivamente los timers de cualquier <webview> que no
   // esté visible (aunque siga "abierto" de fondo, incluida la ventana minimizada o en
@@ -442,6 +467,7 @@ function createWindow(): void {
     webPreferences.webSecurity = true
     webPreferences.allowRunningInsecureContent = false
   })
+  hookTabWake(mainWindow.webContents)
 
   // La ventana de la interfaz nunca debe navegar a contenido remoto (heredaría el
   // preload con acceso al API de Socialite).
@@ -459,6 +485,9 @@ function createWindow(): void {
     // como en cualquier navegador: muchas pestañas a toda máquina vuelven lenta la app.
     if (!owner || !isFreeBrowserInstance(owner.instanceId)) webContents.setBackgroundThrottling(false)
     if (owner) attachZoom(webContents, owner)
+    // Dirección del enlace sobre el que está el ratón (se enseña abajo a la izquierda).
+    webContents.on('update-target-url', (_e, target) => mainWindow?.webContents.send('link:hover', target))
+    if (owner && !isFreeBrowserInstance(owner.instanceId)) trackCustomCss(webContents, owner.instanceId)
     attachContextMenu(webContents, (url) => sendOpenTab(url, metaForSession(webContents.session)))
     // Un enlace que la propia página intenta abrir en pestaña/ventana nueva
     // (target=_blank, window.open(), "compartir esto"...) — en vez de dejar que
@@ -486,12 +515,7 @@ function createWindow(): void {
     // `window` de nuestra propia página. Los interceptamos aquí, en el propio guest,
     // ANTES de que el sitio los reciba, y se los reenviamos al renderer para que decida
     // qué hacer (sabe si estás en una pestaña de navegador o en una red, y cuál).
-    webContents.on('before-input-event', (event, input) => {
-      const action = browserShortcutFromInput(input, browserViewActive)
-      if (!action) return
-      event.preventDefault()
-      mainWindow?.webContents.send('shortcut:action', action)
-    })
+    forwardShortcuts(webContents)
     // No interceptamos la Notification API (ver preload/webview.ts), así que el clic en
     // una notificación lo maneja el propio sitio — casi todos llaman a algo como
     // `window.focus()` sobre su propia página al hacer clic. Cuando eso pasa en una red
@@ -506,14 +530,16 @@ function createWindow(): void {
     })
   })
 
+  // Si la interfaz se recarga (o se recupera de un cuelgue), lo que dependía de ella se
+  // suelta: los atajos en pausa y las vistas nativas, que si no quedaban flotando encima.
+  mainWindow.webContents.on('did-navigate', () => {
+    setShortcutsPaused(false)
+    if (mainWindow) nativeViews.destroyAllNativeViews(mainWindow)
+  })
+
   // Mismo interceptor que arriba, para cuando el foco está en la propia app (la barra
   // lateral, un modal...) y no dentro de ningún <webview>.
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    const action = browserShortcutFromInput(input, browserViewActive)
-    if (!action) return
-    event.preventDefault()
-    mainWindow?.webContents.send('shortcut:action', action)
-  })
+  forwardShortcuts(mainWindow.webContents)
 
   // Lanzada al iniciar sesión (--hidden) arranca solo en la bandeja, sin abrir la ventana.
   // Si el proceso de la interfaz se cae, se registra y se recarga en vez de dejar la
@@ -573,6 +599,8 @@ function registerIpc(): void {
     const patch = sanitizeSettingsPatch(rawPatch)
     store.set('settings', { ...getSettings(), ...patch })
     if (patch.startAtLogin !== undefined) applyLoginItemSettings()
+    if (patch.shortcuts !== undefined) setCustomShortcuts(patch.shortcuts)
+    if (patch.alwaysOnTop !== undefined) mainWindow?.setAlwaysOnTop(patch.alwaysOnTop)
     return store.store as AppState
   })
 
@@ -649,8 +677,13 @@ function registerIpc(): void {
     const profiles = store.get('profiles')
     const profile = profiles.find((p) => p.id === profileId)
     if (!profile) return
-    profile.services = profile.services.map((s) => (s.instanceId === instanceId ? { ...s, ...patch } : s))
+    // Los textos libres se acotan; vacíos, se quitan.
+    const clean: Partial<ServiceInstance> = { ...patch }
+    if ('customCss' in clean) clean.customCss = typeof clean.customCss === 'string' && clean.customCss.trim() ? clean.customCss.slice(0, MAX_CUSTOM_CSS) : undefined
+    if ('group' in clean) clean.group = typeof clean.group === 'string' && clean.group.trim() ? clean.group.trim().slice(0, MAX_GROUP_NAME) : undefined
+    profile.services = profile.services.map((s) => (s.instanceId === instanceId ? { ...s, ...clean } : s))
     store.set('profiles', profiles.map((p) => (p.id === profileId ? profile : p)))
+    if ('customCss' in clean) refreshCustomCss(instanceId)
   })
 
   ipcMain.handle('service:reorder', (_e, profileId: string, orderedInstanceIds: string[]) => {
@@ -699,9 +732,12 @@ function registerIpc(): void {
     if (!mainWindow) return
     const partition = partitionFor(profileId, instanceId)
     configurePartition(partition, profileId, instanceId)
-    nativeViews.createNativeView(mainWindow, profileId, instanceId, partition, url, app.userAgentFallback)
+    const created = nativeViews.createNativeView(mainWindow, profileId, instanceId, partition, url, app.userAgentFallback)
     const contents = nativeViews.nativeViewContents(instanceId)
-    if (contents) attachZoom(contents, { profileId, instanceId }, true)
+    if (created && contents) {
+      attachZoom(contents, { profileId, instanceId }, true)
+      forwardShortcuts(contents, true)
+    }
   })
 
   ipcMain.on('nativeview:set-bounds', (_e, instanceId: string, bounds: { x: number; y: number; width: number; height: number }) => {
@@ -709,7 +745,11 @@ function registerIpc(): void {
   })
 
   ipcMain.on('nativeview:set-visible', (_e, instanceId: string, visible: boolean) => {
+    // Si el foco estaba en la vista que se oculta, vuelve a la interfaz: si no, lo que se
+    // escriba después iría a parar a una página que ya no se ve.
+    const hadFocus = !visible && nativeViews.nativeViewContents(instanceId)?.isFocused()
     nativeViews.setNativeViewVisible(instanceId, visible)
+    if (hadFocus) mainWindow?.webContents.focus()
   })
 
   ipcMain.on('nativeview:nav', (_e, instanceId: string, dir: string) => {
@@ -776,6 +816,7 @@ function registerIpc(): void {
     if (!mainWindow) return false
     const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
       title: tr('dialog.import.title'),
+      defaultPath: backupDir(),
       filters: [{ name: 'JSON', extensions: ['json'] }],
       properties: ['openFile']
     })
@@ -789,6 +830,8 @@ function registerIpc(): void {
     // navegador externo no se importa nunca (acaba ejecutándose).
     const { externalBrowserPath: _skip, ...importedSettings } = sanitizeSettingsPatch(parsed.settings) as AppState['settings']
     store.set('settings', { ...getSettings(), ...importedSettings })
+    setCustomShortcuts(getSettings().shortcuts ?? {})
+    mainWindow.setAlwaysOnTop(!!getSettings().alwaysOnTop)
     if (Array.isArray(parsed.customServices)) {
       const valid = parsed.customServices.filter(
         (c) => c && typeof c.id === 'string' && c.id.startsWith('custom-') && typeof c.name === 'string' && safeHttpUrl(c.url)
@@ -940,6 +983,16 @@ function registerIpc(): void {
   ipcMain.on('browser:view-active', (_e, active: unknown) => {
     browserViewActive = active === true
   })
+  // Mientras se graba un atajo nuevo en Ajustes, las teclas llegan a la página.
+  ipcMain.on('shortcut:pause', (_e, paused: unknown) => setShortcutsPaused(paused === true))
+  ipcMain.handle('backup:open-folder', () => openBackupFolder())
+  ipcMain.handle('metrics:get', () => collectMetrics(
+    (wc) => {
+      const meta = metaForSession(wc.session)
+      return meta ? { profileId: meta.profileId, instanceId: meta.instanceId, free: isFreeBrowserInstance(meta.instanceId) } : undefined
+    },
+    nativeViews.listNativeViews()
+  ))
   // Al cerrarse la última pestaña privada del perfil, su sesión (en memoria) se vacía.
   ipcMain.handle('browser:end-private', async (_e, profileId: unknown) => {
     if (!knownProfile(profileId)) return
@@ -1086,6 +1139,7 @@ function registerIpc(): void {
   })
 
   updater.registerUpdaterIpc(() => mainWindow, () => { isQuitting = true })
+  registerTabSleepIpc(() => mainWindow)
 }
 
 function registerGlobalShortcuts(): void {
@@ -1104,6 +1158,13 @@ function registerGlobalShortcuts(): void {
 // (mismo perfil de WhatsApp/Gmail/etc) puede corromperla y causar cierres de sesión
 // o comportamientos erráticos sin motivo aparente.
 function startApp(): void {
+  // Abierta sin la opción de X11 en una sesión Wayland (terminal, AppImage suelto): se
+  // vuelve a abrir con ella. El lanzador y el autoarranque ya la llevan.
+  if (needsX11Restart(process.platform, process.env, process.argv, app.isPackaged)) {
+    spawn(process.env.APPIMAGE || process.execPath, [...process.argv.slice(1), X11_ARG], { detached: true, stdio: 'inherit' }).unref()
+    app.exit(0)
+    return
+  }
   const gotSingleInstanceLock = app.requestSingleInstanceLock() && !anotherInstanceIsAlive()
 
   if (!gotSingleInstanceLock) {
@@ -1135,6 +1196,9 @@ function startApp(): void {
       createTray()
       registerIpc()
       registerGlobalShortcuts()
+      setCustomShortcuts(getSettings().shortcuts ?? {})
+      initCustomCss((id) => store.get('profiles').flatMap((p) => p.services).find((s) => s.instanceId === id)?.customCss ?? '')
+      startBackups()
       migrateInlineCustomIcons()
       onServiceIconsChanged(() => mainWindow?.webContents.send('icons:changed'))
       void syncServiceIcons()

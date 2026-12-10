@@ -1,6 +1,7 @@
 import { BrowserWindow, WebContentsView } from 'electron'
 import { join } from 'path'
 import { attachContextMenu } from './contextMenu'
+import { trackCustomCss } from './customCss'
 
 // Vistas embebidas "de verdad" (WebContentsView, el reemplazo moderno de <webview> que
 // recomienda el propio Electron) para servicios que bloquean el inicio de sesión dentro
@@ -11,6 +12,7 @@ import { attachContextMenu } from './contextMenu'
 interface Entry {
   view: WebContentsView
   instanceId: string
+  profileId: string
   lastBounds: { x: number; y: number; width: number; height: number }
   visible: boolean
 }
@@ -23,8 +25,8 @@ function preloadPath(): string {
   return join(__dirname, '../preload/nativeview.js')
 }
 
-export function createNativeView(win: BrowserWindow, profileId: string, instanceId: string, partition: string, url: string, userAgent: string): void {
-  if (views.has(instanceId)) return
+export function createNativeView(win: BrowserWindow, profileId: string, instanceId: string, partition: string, url: string, userAgent: string): boolean {
+  if (views.has(instanceId)) return false
 
   const view = new WebContentsView({
     webPreferences: {
@@ -60,6 +62,7 @@ export function createNativeView(win: BrowserWindow, profileId: string, instance
   // notificación de Gmail/Outlook hace que su página llame a algo como window.focus(),
   // que es la señal más cercana disponible a "quiero ver esto" sin automatizar el sitio.
   view.webContents.on('focus', () => guestFocusHandler?.(profileId, instanceId))
+  trackCustomCss(view.webContents, instanceId)
 
   // Si el proceso de la vista se cae, se recarga sola (hasta 3 veces seguidas).
   let crashes = 0
@@ -74,11 +77,12 @@ export function createNativeView(win: BrowserWindow, profileId: string, instance
   win.contentView.addChildView(view)
   view.webContents.loadURL(url)
 
-  views.set(instanceId, { view, instanceId, lastBounds: ZERO_BOUNDS, visible: false })
+  views.set(instanceId, { view, instanceId, profileId, lastBounds: ZERO_BOUNDS, visible: false })
 
   win.once('closed', () => {
     views.delete(instanceId)
   })
+  return true
 }
 
 export function setNativeViewBounds(instanceId: string, bounds: { x: number; y: number; width: number; height: number }): void {
@@ -138,8 +142,17 @@ export function destroyNativeView(win: BrowserWindow, instanceId: string): void 
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close()
 }
 
+export function destroyAllNativeViews(win: BrowserWindow): void {
+  for (const instanceId of [...views.keys()]) destroyNativeView(win, instanceId)
+}
+
 export function nativeViewContents(instanceId: string): Electron.WebContents | null {
   return views.get(instanceId)?.view.webContents ?? null
+}
+
+// Las vistas nativas vivas, para medir lo que gastan.
+export function listNativeViews(): { instanceId: string; profileId: string; wc: Electron.WebContents }[] {
+  return [...views.values()].map((e) => ({ instanceId: e.instanceId, profileId: e.profileId, wc: e.view.webContents }))
 }
 
 export function hasNativeView(instanceId: string): boolean {

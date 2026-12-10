@@ -1,5 +1,6 @@
 import type { LangSetting } from './i18n'
 import type { SearchEngineId } from './browser'
+import type { CustomShortcuts } from './shortcuts'
 
 export type NotifSupport = 'good' | 'partial' | 'none'
 
@@ -31,9 +32,35 @@ export interface ServiceInstance {
   // sus notificaciones lleguen sin abrirla) y nunca se hiberna. Sin marcar, la red no se
   // carga hasta que la abras tú.
   keepAlive?: boolean
+  // Dormirla al dejar de usarla aunque tenga avisos (mientras duerme no llegan).
+  sleepWhenIdle?: boolean
   // Modo oscuro de esta red (ver main/darkMode.ts). Sin definir = desactivado.
   darkMode?: DarkMode
+  // Estilos propios (CSS) que se añaden a la página de esta red.
+  customCss?: string
+  // Grupo de la barra lateral (solo ordena; las sesiones no se tocan).
+  group?: string
 }
+
+// Cuánta memoria y procesador gasta cada red y cada pestaña (Ajustes → Rendimiento).
+export interface ResourceItem {
+  wcId: number
+  kind: 'service' | 'tab'
+  profileId: string
+  instanceId: string
+  memoryMB: number
+  cpu: number
+}
+
+export interface ResourceReport {
+  items: ResourceItem[]
+  totalMB: number
+  // Lo que no es una página: la interfaz, la GPU, los servicios de red…
+  otherMB: number
+}
+
+export const MAX_CUSTOM_CSS = 20_000
+export const MAX_GROUP_NAME = 40
 
 export interface Profile {
   id: string
@@ -78,6 +105,14 @@ export interface AppSettings {
   // Minutos sin usar tras los que se descarga una red que no necesita estar viva
   // (sin notificaciones, sin audio, sin mensajes sin leer). 0 = nunca.
   hibernateAfterMinutes: number
+  // Pestañas del navegador sin mirar durante estos minutos: se descargan (0 = nunca).
+  tabSleepMinutes: number
+  // Atajos cambiados por el usuario (ver shared/shortcuts.ts).
+  shortcuts: CustomShortcuts
+  // La ventana se queda por encima de las demás.
+  alwaysOnTop: boolean
+  // Copia diaria de la configuración (perfiles, redes y ajustes; no las sesiones).
+  autoBackup: boolean
   // Modo oscuro para las pestañas de navegador (las redes tienen el suyo).
   browserDarkMode: DarkMode
   // Zoom de las páginas del navegador que no tengan uno propio (1 = 100 %).
@@ -168,6 +203,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dnd: { enabled: false, start: '22:00', end: '08:00', days: [0, 1, 2, 3, 4, 5, 6] },
   focusUntil: 0,
   hibernateAfterMinutes: 30,
+  tabSleepMinutes: 30,
+  shortcuts: {},
+  alwaysOnTop: false,
+  autoBackup: true,
   browserDarkMode: 'off',
   defaultZoom: 1,
   activeProfileId: null,

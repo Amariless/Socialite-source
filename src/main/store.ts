@@ -62,6 +62,12 @@ function migrate(): void {
     store.set('settings.dnd.days', DEFAULT_SETTINGS.dnd.days)
   }
   if (settings.focusUntil === undefined) store.set('settings.focusUntil', 0)
+  if (settings.tabSleepMinutes === undefined) {
+    store.set('settings.tabSleepMinutes', DEFAULT_SETTINGS.tabSleepMinutes)
+  }
+  for (const k of ['shortcuts', 'alwaysOnTop', 'autoBackup'] as const) {
+    if (settings[k] === undefined) store.set(`settings.${k}`, DEFAULT_SETTINGS[k])
+  }
   if (settings.hibernateAfterMinutes === undefined) {
     store.set('settings.hibernateAfterMinutes', DEFAULT_SETTINGS.hibernateAfterMinutes)
   }

@@ -76,6 +76,58 @@ document.addEventListener(
   true
 )
 
+// Dirección del enlace bajo el ratón. La interfaz no puede dibujar encima de esta vista,
+// así que se pinta dentro de la propia página (como LinkPreview.tsx en el resto). La
+// etiqueta es propia para que los estilos de la web no la toquen.
+let bubble: HTMLElement | null = null
+
+function showLink(url: string): void {
+  if (!/^(https?|mailto):/i.test(url)) {
+    bubble?.remove()
+    bubble = null
+    return
+  }
+  if (!bubble) {
+    bubble = document.createElement('socialite-link-preview')
+    bubble.setAttribute('aria-hidden', 'true')
+    const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    Object.assign(bubble.style, {
+      position: 'fixed',
+      left: '0',
+      bottom: '0',
+      zIndex: '2147483647',
+      display: 'block',
+      maxWidth: '70%',
+      padding: '4px 10px',
+      overflow: 'hidden',
+      whiteSpace: 'nowrap',
+      textOverflow: 'ellipsis',
+      font: '12px/1.4 system-ui, sans-serif',
+      color: dark ? '#c9ccd1' : '#3d4148',
+      background: dark ? '#202226' : '#ffffff',
+      border: `1px solid ${dark ? '#3a3d43' : '#d5d7db'}`,
+      borderWidth: '1px 1px 0 0',
+      borderRadius: '0 6px 0 0',
+      pointerEvents: 'none'
+    })
+  }
+  bubble.textContent = url.length > 300 ? `${url.slice(0, 300)}…` : url
+  if (!bubble.isConnected) document.documentElement.append(bubble)
+}
+
+document.addEventListener(
+  'mouseover',
+  (e) => {
+    const target = e.composedPath()[0] as Element | undefined
+    const link = target?.closest?.('a[href], area[href]') as HTMLAnchorElement | null | undefined
+    showLink(typeof link?.href === 'string' ? link.href : '')
+  },
+  true
+)
+// El ratón sale de la vista, o el clic lleva a otra parte.
+document.addEventListener('mouseout', (e) => !e.relatedTarget && showLink(''), true)
+document.addEventListener('mousedown', () => showLink(''), true)
+
 // Botones laterales del ratón (atrás = 3, adelante = 4): dentro de un <webview> no hacen
 // nada por sí solos, así que se los pasamos al host para que navegue el historial.
 window.addEventListener(

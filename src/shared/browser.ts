@@ -41,11 +41,15 @@ export interface Suggestion {
 }
 
 // Pestaña guardada para "continuar donde lo dejé".
+// Dirección con la que nace el <webview> de una pestaña dormida al despertar (ver tabSleep.ts).
+export const WAKE_SRC = 'about:blank#socialite-wake='
+
 export interface SessionTab {
   profileId: string
   url: string
   title: string
   pinned?: boolean
+  favicon?: string
 }
 
 export type SearchEngineId = 'google' | 'duckduckgo' | 'bing' | 'brave' | 'yahoo' | 'ecosia' | 'startpage' | 'custom'

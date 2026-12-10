@@ -399,7 +399,7 @@ export async function syncExtensionsForSession(partition: string, ses: Session):
   for (const [ourId, electronId] of [...current]) {
     if (!enabled.some((e) => e.id === ourId)) {
       try {
-        ses.removeExtension(electronId)
+        ses.extensions.removeExtension(electronId)
       } catch {
         /* ya no cargada, ignorar */
       }
@@ -410,7 +410,7 @@ export async function syncExtensionsForSession(partition: string, ses: Session):
   for (const ext of enabled) {
     if (current.has(ext.id)) continue
     try {
-      const loaded = await ses.loadExtension(ext.path, { allowFileAccess: true })
+      const loaded = await ses.extensions.loadExtension(ext.path, { allowFileAccess: true })
       current.set(ext.id, loaded.id)
     } catch (err) {
       console.warn(`[Socialite] No se pudo cargar la extensión "${ext.name}":`, (err as Error).message)

@@ -30,7 +30,9 @@ export function applyAutostart(enabled: boolean): void {
       return
     }
     const exec = linuxExecPath().replace(/(["\\`$])/g, '\\$1').replace(/%/g, '%%')
-    const entry = ['[Desktop Entry]', 'Type=Application', 'Name=Socialite', `Exec="${exec}" ${HIDDEN_ARG}`, 'Icon=socialite', 'Terminal=false', 'X-GNOME-Autostart-enabled=true', ''].join('\n')
+    // Si se abrió eligiendo ventana (X11 o Wayland), al iniciar sesión se abre igual.
+    const ozone = process.argv.find((a) => a.startsWith('--ozone-platform='))
+    const entry = ['[Desktop Entry]', 'Type=Application', 'Name=Socialite', `Exec="${exec}" ${HIDDEN_ARG}${ozone ? ` ${ozone}` : ''}`, 'Icon=socialite', 'Terminal=false', 'X-GNOME-Autostart-enabled=true', ''].join('\n')
     mkdirSync(join(desktopFile(), '..'), { recursive: true })
     writeFileSync(desktopFile(), entry)
   } catch (err) {

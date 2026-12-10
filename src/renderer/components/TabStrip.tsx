@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, X, Copy, EyeOff, Pin, PinOff, Volume2, VolumeX, RotateCw, Link, LayoutGrid, ChevronDown, TriangleAlert } from 'lucide-react'
+import { Plus, X, Copy, EyeOff, Pin, PinOff, Moon, Volume2, VolumeX, RotateCw, Link, LayoutGrid, ChevronDown, TriangleAlert } from 'lucide-react'
 import { useStore, useActiveProfile } from '../state/store'
 import { tabNav } from '../lib/browser'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
@@ -7,6 +7,7 @@ import Favicon from './Favicon'
 import TabList from './TabList'
 import { useT } from '../lib/i18n'
 import { hostOf } from '../../shared/browser'
+import { effectiveCombos } from '../../shared/shortcuts'
 
 // Las pestañas del perfil activo, en la barra de título. Están a la vista también mientras
 // se usa una red, así un enlace abierto en una pestaña nunca se siente "perdido".
@@ -34,6 +35,7 @@ export default function TabStrip(): JSX.Element {
   const [dropId, setDropId] = useState<string | null>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   const listOpen = useStore((s) => s.panel === 'tabs')
+  const tabListCombo = useStore((s) => effectiveCombos('tab-list', s.state.settings.shortcuts)[0])
   const setPanel = useStore((s) => s.setPanel)
 
   // La de delante siempre a la vista, aunque la tira no quepa entera. Se repite al
@@ -74,6 +76,7 @@ export default function TabStrip(): JSX.Element {
       { label: t('tab.duplicate'), icon: Copy, onClick: () => openNewBrowserTab(tab.url, { private: tab.private }) },
       { label: tab.pinned ? t('tab.unpin') : t('tab.pin'), icon: tab.pinned ? PinOff : Pin, onClick: () => togglePinTab(tabId) },
       { label: tab.muted ? t('tab.unmute') : t('tab.mute'), icon: tab.muted ? Volume2 : VolumeX, onClick: () => updateBrowserTab(tabId, { muted: !tab.muted }) },
+      { label: t('tab.sleep'), icon: Moon, disabled: !!tab.asleep || (inBrowserView && tabId === activeId), onClick: () => tabNav.get(tabId)?.sleep() },
       { label: t('tab.copyUrl'), icon: Link, disabled: !canCopy, onClick: () => void navigator.clipboard.writeText(tab.url) },
       { label: t('newtab.addCurrent'), icon: LayoutGrid, disabled: !canCopy || !!tab.private, onClick: () => void window.socialite.addShortcut(tab.profileId, tab.url, tab.title, tab.favicon) },
       { label: t('tab.close'), icon: X, separatorBefore: true, onClick: () => closeBrowserTab(tabId) },
@@ -103,12 +106,12 @@ export default function TabStrip(): JSX.Element {
           return (
             <div
               key={tab.id}
-              className={`browser-tab${selected ? ' active' : ''}${tab.closing ? ' closing' : ''}${tab.pinned ? ' pinned' : ''}${tab.private ? ' private' : ''}${dropId === tab.id ? ' drop-target' : ''}${dragId === tab.id ? ' dragging' : ''}${Date.now() - tab.createdAt < 250 ? ' entering' : ''}`}
+              className={`browser-tab${selected ? ' active' : ''}${tab.closing ? ' closing' : ''}${tab.pinned ? ' pinned' : ''}${tab.private ? ' private' : ''}${tab.asleep ? ' asleep' : ''}${dropId === tab.id ? ' drop-target' : ''}${dragId === tab.id ? ' dragging' : ''}${Date.now() - tab.createdAt < 250 ? ' entering' : ''}`}
               role="button"
               data-tab={tab.id}
               tabIndex={0}
-              title={label}
-              aria-label={t('tab.aria', { label })}
+              title={tab.asleep ? t('sb.asleep', { name: label }) : label}
+              aria-label={t('tab.aria', { label: tab.asleep ? t('sb.asleep', { name: label }) : label })}
               aria-pressed={selected}
               draggable={!tab.closing}
               onDragStart={(e) => {
@@ -200,7 +203,7 @@ export default function TabStrip(): JSX.Element {
           <Plus size={16} />
         </button>
         {tabs.length >= 5 && (
-          <button className="browser-tab-new" title={t('tabs.list')} aria-label={t('tabs.list')} aria-haspopup="dialog" aria-expanded={listOpen} onClick={() => setPanel(listOpen ? null : 'tabs')}>
+          <button className="browser-tab-new" title={tabListCombo ? `${t('tabs.list')} (${tabListCombo})` : t('tabs.list')} aria-label={t('tabs.list')} aria-haspopup="dialog" aria-expanded={listOpen} onClick={() => setPanel(listOpen ? null : 'tabs')}>
             <ChevronDown size={16} />
           </button>
         )}

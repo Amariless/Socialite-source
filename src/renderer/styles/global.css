@@ -1868,6 +1868,38 @@ select,
   color: var(--text-secondary);
 }
 
+/* Redes y pestañas sin cargar: apagadas hasta que se abren. */
+.service-item.asleep .service-icon-wrap,
+.browser-tab.asleep .browser-tab-favicon {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.service-item.asleep .service-name,
+.browser-tab.asleep .browser-tab-title {
+  color: var(--text-tertiary);
+}
+.service-item.asleep:hover .service-icon-wrap,
+.service-item.asleep:focus-visible .service-icon-wrap,
+.browser-tab.asleep:hover .browser-tab-favicon {
+  filter: grayscale(0.4);
+  opacity: 0.8;
+}
+.home-tile.asleep .home-tile-icon > * {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.home-tile.asleep:hover .home-tile-icon > *,
+.home-tile.asleep:focus-visible .home-tile-icon > * {
+  filter: grayscale(0.4);
+  opacity: 0.8;
+}
+.service-icon-wrap {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  transition: filter 0.15s, opacity 0.15s;
+}
+
 .update-hint {
   margin: -8px 0 18px;
   font-size: 12px;
@@ -2933,4 +2965,173 @@ html.window-flat .app-root {
 }
 .pm-icon-more {
   color: var(--text-secondary);
+}
+
+/* ---- Dirección del enlace bajo el ratón ---- */
+.link-preview {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 30;
+  max-width: min(640px, 70%);
+  padding: 4px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-width: 1px 1px 0 0;
+  border-radius: 0 var(--radius-md) 0 0;
+  pointer-events: none;
+}
+
+/* ---- Grupos de la barra lateral ---- */
+.service-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+}
+.service-group:hover {
+  color: var(--text-secondary);
+}
+.service-group svg {
+  flex-shrink: 0;
+  transition: transform 0.12s;
+}
+.service-group.closed svg {
+  transform: rotate(-90deg);
+}
+.service-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sidebar.collapsed .service-group {
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.context-menu {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+
+/* ---- Atajos y rendimiento (Ajustes) ---- */
+.shortcut-row {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.shortcut-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.shortcut-key {
+  min-width: 150px;
+  justify-content: center;
+}
+.shortcut-key.recording {
+  border-color: var(--profile-accent);
+}
+.shortcut-combo {
+  display: inline-flex;
+  gap: 3px;
+}
+.shortcut-combo + .shortcut-combo {
+  margin-left: 8px;
+}
+.shortcut-combo kbd {
+  font: inherit;
+  font-size: 12px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.shortcut-error {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+}
+.css-editor {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  font-family: monospace;
+  font-size: 13px;
+}
+.perf-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.perf-summary span {
+  color: var(--text-secondary);
+}
+.perf-name {
+  flex: 1;
+  min-width: 0;
+}
+.perf-name > div {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.perf-num {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.perf-mem {
+  min-width: 64px;
+  text-align: right;
+  color: var(--text-primary);
+}
+.perf-tab-dot {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.service-block {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  flex-shrink: 0;
+}
+.service-block.grouped {
+  margin-bottom: 10px;
+}
+.sidebar:not(.collapsed) .service-block.grouped .service-item {
+  width: auto;
+  margin-left: 12px;
+}
+
+.settings-row .btn {
+  white-space: nowrap;
 }
