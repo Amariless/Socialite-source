@@ -7,3 +7,12 @@ dist/
 graphify-out/cache/
 .env
 .env.*
+
+# Local tooling and notes
+graphify-out/
+CLAUDE.md
+.claude/
+.impeccable/
+desktop.ini
+PLAN.md
+.continue/
