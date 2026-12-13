@@ -73,7 +73,7 @@ chmod +x release/Socialite-<versión>-linux-x64.AppImage
 ## Actualizaciones
 
 Poco después de abrir (y cada 6 horas) Socialite mira si hay una versión nueva en
-`Amariless/Socialite-Releases`. Si la hay, un aviso en la esquina ofrece actualizar: descarga,
+`Amariless/Socialite`. Si la hay, un aviso en la esquina ofrece actualizar: descarga,
 comprueba, instala y reinicia. Con el paquete de pacman o el `.deb` pide la contraseña. También
 se puede desde Ajustes → Acerca de, o desde la terminal en Linux (dentro de la sesión gráfica):
 

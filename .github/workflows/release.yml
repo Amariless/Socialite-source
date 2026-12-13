@@ -1,12 +1,12 @@
 name: Release
 
 # Al subir una etiqueta v* (p.ej. v0.2.1) compila Socialite para Linux y Windows y
-# publica los instaladores en el repo público Amariless/Socialite-Releases, desde donde
+# publica los instaladores en el repo público Amariless/Socialite, desde donde
 # la app se actualiza sola. La versión de la etiqueta debe coincidir con "version" de
 # package.json (electron-updater compara contra esa).
 #
 # Requiere un secret RELEASES_TOKEN: un token (fine-grained PAT) con permiso de
-# "Contents: read & write" sobre Amariless/Socialite-Releases. El GITHUB_TOKEN normal no
+# "Contents: read & write" sobre Amariless/Socialite. El GITHUB_TOKEN normal no
 # puede escribir en otro repositorio.
 
 on:
