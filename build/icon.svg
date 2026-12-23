@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="globe"><circle cx="256" cy="256" r="244"/></clipPath>
+  </defs>
+  <g clip-path="url(#globe)">
+    <rect width="512" height="512" fill="#2fb4ff"/>
+    <rect x="256" width="256" height="512" fill="#3a86f0"/>
+    <path d="M256 12 C 360 40 396 150 396 256 C 396 362 360 472 256 500 Z" fill="#1ea0f5"/>
+    <path d="M256 12 C 152 40 116 150 116 256 C 116 362 152 472 256 500 Z" fill="#6cc9ff"/>
+    <rect x="0" y="236" width="512" height="40" fill="#ffffff" opacity="0.16"/>
+    <path d="M0 150 Q 256 200 512 150 L 512 120 Q 256 170 0 120 Z" fill="#ffffff" opacity="0.14"/>
+    <path d="M0 392 Q 256 342 512 392 L 512 362 Q 256 312 0 362 Z" fill="#0b4fc2" opacity="0.22"/>
+    <path d="M430 40 A244 244 0 0 1 430 472 A210 244 0 0 0 430 40 Z" fill="#0b4fc2" opacity="0.25"/>
+  </g>
+</svg>

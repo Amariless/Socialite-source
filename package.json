@@ -14,10 +14,10 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "dist:linux": "npm run build && electron-builder --linux",
+    "dist:linux": "npm run build && electron-builder --linux && node scripts/static-appimage-runtime.cjs release",
     "dist:win": "npm run build && electron-builder --win",
     "dist:all": "npm run build && electron-builder --linux --win",
-    "release:linux": "electron-vite build && electron-builder --linux --publish always",
+    "release:linux": "npm run dist:linux",
     "release:win": "electron-vite build && electron-builder --win --publish always",
     "test": "vitest run"
   },
