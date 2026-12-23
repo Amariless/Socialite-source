@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage, globalShortcut, nativeTheme, desktopCapturer, Notification } from 'electron'
+import { app, BrowserWindow, Tray, Menu, ipcMain, session, shell, dialog, nativeImage, globalShortcut, nativeTheme, desktopCapturer, Notification, screen } from 'electron'
 import type { Session } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -34,10 +34,11 @@ import { sanitizeSettingsPatch, setPickedBrowserPath } from './settingsPatch'
 import { initDarkMode, reapplyAllDarkModes } from './darkMode'
 import { tr } from './i18n'
 import { clearCaches, getStorageUsage, startupCleanup } from './storage'
-import { loadWindowState, trackWindowState } from './windowState'
+import { loadWindowState, sizedForScreen, trackWindowState } from './windowState'
 import { applyAutostart, HIDDEN_ARG } from './autostart'
 import { installCrashLogging, logError } from './log'
 import { X11_ARG, needsX11Restart } from './x11'
+import { hasCompositor } from './compositor'
 import { hookTabWake, registerTabSleepIpc } from './tabSleep'
 import { initCustomCss, refreshCustomCss, trackCustomCss } from './customCss'
 import { backupDir, openBackupFolder, startBackups } from './backups'
@@ -445,6 +446,9 @@ let uiCrashes: number[] = []
 // preload y quedan aislados, los atajos y los enlaces que abren pestañas van a la interfaz
 // de ESA ventana, y la interfaz nunca navega a contenido remoto.
 function hookWindow(win: BrowserWindow, isPrivate: boolean): void {
+  // El pellizco del touchpad no debe ampliar la interfaz propia (las páginas web de dentro
+  // son otros contenidos y sí pueden ampliarse).
+  win.webContents.setVisualZoomLevelLimits(1, 1)
   // Sin esto, Chromium limita agresivamente los timers de cualquier <webview> que no
   // esté visible (aunque siga "abierto" de fondo, incluida la ventana minimizada o en
   // la bandeja). WhatsApp Web depende de un websocket con heartbeat constante para
@@ -560,23 +564,33 @@ function hookWindow(win: BrowserWindow, isPrivate: boolean): void {
   })
 }
 
+// ¿Hay un compositor que dibuje la transparencia de la ventana? Se averigua al arrancar
+// (ver compositor.ts). Sin él, la ventana va opaca y con las esquinas rectas.
+let composited = true
+// En Linux la ventana es transparente para poder redondear las esquinas con CSS (en
+// Windows 11 las redondea el sistema; en Windows no se usa transparencia porque
+// impide cambiar el tamaño de la ventana).
+const transparentWindow = (): boolean => process.platform === 'linux' && composited
+const NO_COMPOSITOR_ARG = '--socialite-no-compositor'
+const windowArgs = (): string[] => (process.platform === 'linux' && !composited ? [NO_COMPOSITOR_ARG] : [])
+
 function createWindow(): void {
   const saved = loadWindowState()
+  const bounds = saved ? saved.bounds : sizedForScreen(1360, 860)
+  const work = screen.getDisplayMatching(bounds).workArea
   mainWindow = new BrowserWindow({
-    ...(saved ? saved.bounds : { width: 1360, height: 860 }),
-    minWidth: 980,
-    minHeight: 620,
+    ...bounds,
+    minWidth: Math.min(980, work.width),
+    minHeight: Math.min(620, work.height),
     show: false,
     frame: false,
-    // En Linux la ventana es transparente para poder redondear las esquinas con CSS (en
-    // Windows 11 las redondea el sistema; en Windows no se usa transparencia porque
-    // impide cambiar el tamaño de la ventana).
-    transparent: process.platform === 'linux',
+    transparent: transparentWindow(),
     // Las dibuja la propia interfaz; desde Electron 43 el sistema las añadiría otra vez.
     roundedCorners: process.platform !== 'linux',
-    backgroundColor: process.platform === 'linux' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111218' : '#ffffff',
+    backgroundColor: transparentWindow() ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111218' : '#ffffff',
     icon: iconPath(),
     webPreferences: {
+      additionalArguments: windowArgs(),
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -642,18 +656,18 @@ function createWindow(): void {
 // al cerrarla.
 function openPrivateWindow(profileId: string, url?: string): void {
   const win = new BrowserWindow({
-    width: 1240,
-    height: 800,
+    ...sizedForScreen(1240, 800),
     minWidth: 900,
     minHeight: 560,
     show: false,
     frame: false,
-    transparent: process.platform === 'linux',
+    transparent: transparentWindow(),
     roundedCorners: process.platform !== 'linux',
-    backgroundColor: process.platform === 'linux' ? '#00000000' : '#17171c',
+    backgroundColor: transparentWindow() ? '#00000000' : '#17171c',
     title: 'Socialite',
     icon: iconPath(),
     webPreferences: {
+      additionalArguments: windowArgs(),
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -1307,7 +1321,7 @@ function startApp(): void {
     installCrashLogging()
     app.on('second-instance', () => showWindow('second-instance'))
 
-    app.whenReady().then(() => {
+    app.whenReady().then(async () => {
       app.userAgentFallback = sanitizedUserAgent()
       // Sin esto, en Windows las notificaciones salen con otro nombre y no se pueden activar al pulsarlas.
       if (process.platform === 'win32') app.setAppUserModelId('com.socialite.app')
@@ -1324,6 +1338,8 @@ function startApp(): void {
         cleanupRunning = false
       })
       applyLoginItemSettings()
+      composited = await hasCompositor()
+      if (!composited) console.info('[Socialite] sin compositor: ventana opaca y esquinas rectas')
       createWindow()
       createTray()
       registerIpc()

@@ -12,6 +12,22 @@ const MIN_WIDTH = 980
 const MIN_HEIGHT = 620
 const file = (): string => join(app.getPath('userData'), 'window-state.json')
 
+// Recorta un tamaño y una posición para que la ventana quepa entera en la zona útil de la
+// pantalla (sin barras del sistema). Sin esto, el tamaño guardado en un monitor grande se
+// desborda en un portátil de 1366x768, y el de por defecto también.
+export function fitBounds(b: Partial<Rectangle> & { width: number; height: number }, work: Rectangle): Rectangle {
+  const width = Math.min(b.width, work.width)
+  const height = Math.min(b.height, work.height)
+  const x = b.x === undefined ? work.x + Math.round((work.width - width) / 2) : Math.min(Math.max(b.x, work.x), work.x + work.width - width)
+  const y = b.y === undefined ? work.y + Math.round((work.height - height) / 2) : Math.min(Math.max(b.y, work.y), work.y + work.height - height)
+  return { x, y, width, height }
+}
+
+// Tamaño de ventana que cabe en la pantalla principal, con una posición centrada.
+export function sizedForScreen(width: number, height: number): Rectangle {
+  return fitBounds({ width, height }, screen.getPrimaryDisplay().workArea)
+}
+
 function intersects(a: Rectangle, b: Rectangle): boolean {
   const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
   const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
@@ -28,7 +44,7 @@ export function loadWindowState(): SavedState | null {
     if (!b || ![b.x, b.y, b.width, b.height].every((n) => typeof n === 'number' && Number.isFinite(n))) return null
     if (b.width < MIN_WIDTH || b.height < MIN_HEIGHT) return null
     if (!screen.getAllDisplays().some((d) => intersects(b, d.workArea))) return null
-    return { bounds: b, maximized: raw.maximized === true }
+    return { bounds: fitBounds(b, screen.getDisplayMatching(b).workArea), maximized: raw.maximized === true }
   } catch {
     return null
   }

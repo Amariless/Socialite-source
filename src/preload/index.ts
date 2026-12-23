@@ -137,6 +137,8 @@ const api = {
 
   // --- Navegador ---
   platform: process.platform,
+  // La ventana se abrió sin transparencia (no hay compositor): sin esquinas redondeadas.
+  noCompositor: process.argv.includes('--socialite-no-compositor'),
   getBookmarks: (): Promise<Bookmark[]> => ipcRenderer.invoke('browser:bookmarks'),
   onBookmarksChanged: (cb: (bookmarks: Bookmark[]) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, bookmarks: Bookmark[]): void => cb(bookmarks)

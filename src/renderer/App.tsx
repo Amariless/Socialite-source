@@ -52,7 +52,7 @@ export default function App(): JSX.Element {
   }, [])
   useEffect(() => {
     const root = document.documentElement
-    root.classList.toggle('round-corners', window.socialite.platform === 'linux')
+    root.classList.toggle('round-corners', window.socialite.platform === 'linux' && !window.socialite.noCompositor)
     root.classList.toggle('window-flat', maximized)
   }, [maximized])
 
