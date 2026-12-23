@@ -8,6 +8,7 @@
 // el lanzador no añade nada.
 const { chmodSync, renameSync, writeFileSync } = require('fs')
 const { join } = require('path')
+const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses')
 
 const LAUNCHER = `#!/bin/sh
 # Lanzador de Socialite (ver build/after-pack.cjs).
@@ -32,10 +33,25 @@ esac
 exec "$HERE/socialite.bin" "$@"
 `
 
+// Fusibles de Electron: apagan funciones del binario que una app como esta no usa y que dejan a
+// cualquier programa del equipo ejecutar código con la identidad de Socialite (por ejemplo
+// ELECTRON_RUN_AS_NODE=1 socialite -e "...", o NODE_OPTIONS=--require ...). No se activa el cifrado de
+// cookies del fusible (cerraría las sesiones ya iniciadas).
+async function flip(exePath) {
+  await flipFuses(exePath, {
+    version: FuseVersion.V1,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true
+  })
+}
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'linux') return
   const exe = context.packager.executableName
   const real = join(context.appOutDir, exe)
+  await flip(real)
   renameSync(real, `${real}.bin`)
   writeFileSync(real, LAUNCHER.replace('socialite.bin', `${exe}.bin`))
   chmodSync(real, 0o755)

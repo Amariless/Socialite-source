@@ -24,3 +24,4 @@
 - Windows, webviews and native views run sandboxed.
 - Only the app's own interface can use its internal channels.
 - Extension archives are checked before they are unpacked.
+- Linux: the binary no longer runs as plain Node.js (ELECTRON_RUN_AS_NODE, NODE_OPTIONS and --inspect are off).
