@@ -137,6 +137,14 @@ const api = {
 
   // --- Navegador ---
   platform: process.platform,
+  getSystemColors: (): Promise<{ dark: boolean; window?: string; view?: string; text?: string; accent?: string }> => ipcRenderer.invoke('system-colors:get'),
+  onSystemColorsChanged: (cb: () => void): (() => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('system-colors:changed', listener)
+    return () => ipcRenderer.removeListener('system-colors:changed', listener)
+  },
+  listSitePermissions: (): Promise<Record<string, 'allow' | 'deny'>> => ipcRenderer.invoke('permissions:list'),
+  removeSitePermission: (origin: string): Promise<Record<string, 'allow' | 'deny'>> => ipcRenderer.invoke('permissions:remove', origin),
   // La ventana se abrió sin transparencia (no hay compositor): sin esquinas redondeadas.
   noCompositor: process.argv.includes('--socialite-no-compositor'),
   getBookmarks: (): Promise<Bookmark[]> => ipcRenderer.invoke('browser:bookmarks'),

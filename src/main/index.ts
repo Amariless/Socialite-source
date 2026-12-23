@@ -39,6 +39,7 @@ import { applyAutostart, HIDDEN_ARG } from './autostart'
 import { installCrashLogging, logError } from './log'
 import { X11_ARG, needsX11Restart } from './x11'
 import { hasCompositor } from './compositor'
+import { getSystemColors, watchSystemColors } from './systemColors'
 import { hookTabWake, registerTabSleepIpc } from './tabSleep'
 import { initCustomCss, refreshCustomCss, trackCustomCss } from './customCss'
 import { backupDir, openBackupFolder, startBackups } from './backups'
@@ -206,6 +207,53 @@ const ALWAYS_ALLOWED_PERMISSIONS = ['clipboard-sanitized-write', 'fullscreen', '
 // de compartir se pregunta (ver setDisplayMediaRequestHandler).
 const TRUSTED_ONLY_PERMISSIONS = ['media', 'display-capture']
 
+// --- Cámara y micrófono por sitio (pestañas del navegador) ---
+const mediaOrigin = (url: string | undefined): string | null => {
+  try {
+    const u = new URL(url ?? '')
+    return u.protocol === 'https:' || u.hostname === 'localhost' ? u.origin : null
+  } catch {
+    return null
+  }
+}
+// Las ventanas privadas no guardan nada: su decisión vale solo mientras la app esté abierta.
+const sessionMediaDecisions = new Map<string, 'allow' | 'deny'>()
+const pendingMediaAsks = new Map<string, Promise<boolean>>()
+
+function savedMediaDecision(origin: string | undefined): 'allow' | 'deny' | undefined {
+  const key = mediaOrigin(origin)
+  if (!key) return undefined
+  return (store.get('sitePermissions') ?? {})[key] ?? sessionMediaDecisions.get(key)
+}
+
+function askMediaPermission(url: string | undefined, isPrivate: boolean): Promise<boolean> {
+  const origin = mediaOrigin(url)
+  if (!origin) return Promise.resolve(false)
+  const known = savedMediaDecision(origin)
+  if (known) return Promise.resolve(known === 'allow')
+  const waiting = pendingMediaAsks.get(origin)
+  if (waiting) return waiting
+  const ask = (async (): Promise<boolean> => {
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      buttons: [tr('perm.allow'), tr('perm.deny')],
+      defaultId: 1,
+      cancelId: 1,
+      title: tr('perm.title', { site: new URL(origin).host }),
+      message: tr('perm.title', { site: new URL(origin).host }),
+      ...(isPrivate ? {} : { checkboxLabel: tr('perm.remember'), checkboxChecked: true })
+    }
+    const { response, checkboxChecked } = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options)
+    const allow = response === 0
+    const decision = allow ? 'allow' : 'deny'
+    if (isPrivate) sessionMediaDecisions.set(origin, decision)
+    else if (checkboxChecked) store.set('sitePermissions', { ...(store.get('sitePermissions') ?? {}), [origin]: decision })
+    return allow
+  })().finally(() => pendingMediaAsks.delete(origin))
+  pendingMediaAsks.set(origin, ask)
+  return ask
+}
+
 // profileId/instanceId de cada sesión creada, para poder ir "hacia atrás" desde un
 // webContents (p.ej. cuando gana el foco por un clic en una notificación) hasta saber
 // qué red y qué perfil es — sin tener que parsear la cadena de la partición, que podría
@@ -256,6 +304,11 @@ function configurePartition(partition: string, profileId: string, instanceId: st
       callback(privateWin === undefined && isNotificationAllowedForInstance(instanceId))
       return
     }
+    // Cámara y micrófono en una pestaña del navegador: se pregunta por sitio.
+    if (permission === 'media' && isAdHocBrowserTab) {
+      void askMediaPermission(details.requestingUrl, privateWin !== undefined).then(callback)
+      return
+    }
     if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) {
       callback(originAllowed(details.requestingUrl))
       return
@@ -265,6 +318,7 @@ function configurePartition(partition: string, profileId: string, instanceId: st
 
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     if (permission === 'notifications') return privateWin === undefined && isNotificationAllowedForInstance(instanceId)
+    if (permission === 'media' && isAdHocBrowserTab) return savedMediaDecision(requestingOrigin) === 'allow'
     if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) return originAllowed(requestingOrigin)
     return ALWAYS_ALLOWED_PERMISSIONS.includes(permission)
   })
@@ -745,6 +799,14 @@ function guardIpc(): void {
 
 function registerIpc(): void {
   guardIpc()
+  ipcMain.handle('system-colors:get', () => getSystemColors())
+  ipcMain.handle('permissions:list', () => store.get('sitePermissions') ?? {})
+  ipcMain.handle('permissions:remove', (_e, origin: unknown) => {
+    if (typeof origin !== 'string') return store.get('sitePermissions') ?? {}
+    const { [origin]: _gone, ...rest } = store.get('sitePermissions') ?? {}
+    store.set('sitePermissions', rest)
+    return rest
+  })
   ipcMain.handle('app:get-state', () => store.store as AppState)
 
   ipcMain.handle('app:update-settings', (_e, rawPatch: Partial<AppState['settings']>) => {
@@ -1375,6 +1437,7 @@ function startApp(): void {
       })
       applyLoginItemSettings()
       composited = await hasCompositor()
+      watchSystemColors(() => broadcast('system-colors:changed'))
       if (!composited) console.info('[Socialite] sin compositor: ventana opaca y esquinas rectas')
       createWindow()
       createTray()

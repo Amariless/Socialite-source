@@ -209,6 +209,7 @@ function GeneralTab(): JSX.Element {
           <option value="system">{t('set.theme.system')}</option>
           <option value="light">{t('set.theme.light')}</option>
           <option value="dark">{t('set.theme.dark')}</option>
+          <option value="colors">{t('set.theme.colors')}</option>
         </select>
       </Row>
 
@@ -732,9 +733,40 @@ function PrivacyTab(): JSX.Element {
         <Switch on={settings.blockTrackers} onChange={(v) => window.socialite.updateSettings({ blockTrackers: v })} />
       </Row>
 
+      <SitePermissionsSection />
       <SessionsSection />
       <StorageSection />
     </div>
+  )
+}
+
+function SitePermissionsSection(): JSX.Element {
+  const t = useT()
+  const [sites, setSites] = useState<Record<string, 'allow' | 'deny'>>({})
+  useEffect(() => {
+    void window.socialite.listSitePermissions().then(setSites)
+  }, [])
+  const entries = Object.entries(sites).sort(([a], [b]) => a.localeCompare(b))
+  return (
+    <section className="settings-section" data-setting="set.perm.title">
+      <h3>{t('set.perm.title')}</h3>
+      <p className="section-desc">{t('set.perm.desc')}</p>
+      {entries.length === 0 && <p className="section-desc">{t('set.perm.empty')}</p>}
+      {entries.map(([origin, decision]) => {
+        const host = origin.replace(/^https?:\/\//, '')
+        return (
+          <div className="settings-row" key={origin}>
+            <div>
+              <div className="settings-row-label">{host}</div>
+              <div className="settings-row-desc">{t(decision === 'allow' ? 'set.perm.allowed' : 'set.perm.denied')}</div>
+            </div>
+            <button className="btn btn-secondary" aria-label={t('set.perm.remove', { site: host })} onClick={() => void window.socialite.removeSitePermission(origin).then(setSites)}>
+              <Trash2 size={14} />
+            </button>
+          </div>
+        )
+      })}
+    </section>
   )
 }
 

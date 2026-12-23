@@ -649,5 +649,16 @@ export const en = {
   'welcome.preview': "Preview",
   'welcome.noApps': "Your apps will appear here",
   'welcome.stepOf': "Step {n} of {total}",
-  'welcome.auto': "Automatic ({lang})"
+  'welcome.auto': "Automatic ({lang})",
+  'perm.title': "Allow {site} to use your camera or microphone?",
+  'perm.allow': "Allow",
+  'perm.deny': "Don't allow",
+  'perm.remember': "Remember my choice for this site",
+  'set.perm.title': "Camera and microphone by site",
+  'set.perm.desc': "Choices you saved in browser tabs. Remove one to be asked again.",
+  'set.perm.empty': "No saved choices.",
+  'set.perm.allowed': "Allowed",
+  'set.perm.denied': "Blocked",
+  'set.perm.remove': "Remove {site}",
+  'set.theme.colors': "System colors"
 } as const

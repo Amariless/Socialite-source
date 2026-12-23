@@ -15,6 +15,7 @@ import Welcome from './components/Welcome'
 import { navigateHistory } from './lib/webview'
 import { useLang, useT } from './lib/i18n'
 import { isPrivateWindow } from './lib/privateWindow'
+import { systemThemeVars } from './lib/systemTheme'
 import { isHexColor, readableOn } from '../shared/browser'
 
 export default function App(): JSX.Element {
@@ -96,10 +97,28 @@ export default function App(): JSX.Element {
   }, [lang])
 
   useEffect(() => {
-    if (theme === 'system') {
-      document.documentElement.removeAttribute('data-theme')
-    } else {
-      document.documentElement.setAttribute('data-theme', theme)
+    const root = document.documentElement
+    if (theme !== 'colors') {
+      if (theme === 'system') root.removeAttribute('data-theme')
+      else root.setAttribute('data-theme', theme)
+      return
+    }
+    // "Colores del sistema": se piden al proceso principal y se vuelven a pedir cuando el
+    // escritorio cambia de colores (llega un aviso, no se sondea).
+    let applied: string[] = []
+    const clear = (): void => applied.forEach((k) => root.style.removeProperty(k))
+    const apply = async (): Promise<void> => {
+      const { vars, dark } = systemThemeVars(await window.socialite.getSystemColors())
+      clear()
+      root.setAttribute('data-theme', dark ? 'dark' : 'light')
+      applied = Object.keys(vars)
+      for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+    }
+    void apply()
+    const off = window.socialite.onSystemColorsChanged(() => void apply())
+    return () => {
+      off()
+      clear()
     }
   }, [theme])
 

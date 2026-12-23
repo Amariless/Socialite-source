@@ -83,7 +83,7 @@ export interface DndSchedule {
 }
 
 export interface AppSettings {
-  theme: 'system' | 'light' | 'dark'
+  theme: 'system' | 'light' | 'dark' | 'colors'
   // Idioma de la interfaz ('auto' = el del sistema).
   language: LangSetting
   // Al arrancar se vacía la caché de cada red que pase de este tamaño (MB). 0 = sin límite.
@@ -183,6 +183,8 @@ export interface AppState {
   // "Añadir sitio personalizado" en AddServiceModal. Se comportan igual que cualquier
   // otra red del catálogo oficial una vez agregados a un perfil.
   customServices: CatalogService[]
+  // Cámara y micrófono en las pestañas del navegador: decisión recordada por origen.
+  sitePermissions?: Record<string, 'allow' | 'deny'>
   version: number
 }
 

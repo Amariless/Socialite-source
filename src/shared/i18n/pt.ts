@@ -629,5 +629,16 @@ export const pt: Dict = {
   'welcome.preview': "Pré-visualização",
   'welcome.noApps': "Aqui vão aparecer as tuas redes",
   'welcome.stepOf': "Passo {n} de {total}",
-  'welcome.auto': "Automático ({lang})"
+  'welcome.auto': "Automático ({lang})",
+  'perm.title': "Permitir que {site} use a tua câmara ou microfone?",
+  'perm.allow': "Permitir",
+  'perm.deny': "Não permitir",
+  'perm.remember': "Lembrar a minha escolha para este site",
+  'set.perm.title': "Câmara e microfone por site",
+  'set.perm.desc': "Escolhas guardadas nos separadores do navegador. Remove uma para voltar a perguntar.",
+  'set.perm.empty': "Sem escolhas guardadas.",
+  'set.perm.allowed': "Permitido",
+  'set.perm.denied': "Bloqueado",
+  'set.perm.remove': "Remover {site}",
+  'set.theme.colors': "Cores do sistema"
 }
