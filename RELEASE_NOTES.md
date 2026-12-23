@@ -7,6 +7,8 @@
 - New tab page with your apps and any site as a shortcut.
 - Extensions: add them from the Chrome Web Store, and choose which apps use each one.
 - Toasts confirm actions such as deleting history or copying a link.
+- Theme "System colors": follows your desktop palette (full colors on KDE, light/dark and accent elsewhere) and updates when it changes.
+- Browser tabs ask before giving a site your camera or microphone. Saved choices can be removed in Settings, Privacy.
 - Linux: .rpm package for Fedora and openSUSE.
 
 ## Fixed
@@ -15,7 +17,8 @@
 - Without a compositor the window is opaque instead of showing black corners.
 - Button text stays readable with any profile color.
 - Pages without a background color show on white.
-- The AppImage and .deb start on Ubuntu 24.04 and Linux Mint 22.
+- The AppImage no longer needs libfuse2, and the AppImage and .deb start on Ubuntu 24.04 and Linux Mint 22.
+- New application icon.
 
 ## Security
 - Windows, webviews and native views run sandboxed.
