@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Minus, Square, Copy, X } from 'lucide-react'
+import { Minus, Square, Copy, X, EyeOff } from 'lucide-react'
 import appIcon from '../../../build/icon-256.png'
 import TabStrip from './TabStrip'
 import { useT } from '../lib/i18n'
+import { isPrivateWindow } from '../lib/privateWindow'
 
 export default function TitleBar(): JSX.Element {
   const t = useT()
@@ -17,8 +18,16 @@ export default function TitleBar(): JSX.Element {
     <div className="titlebar">
       {/* Ocupa lo mismo que el riel y el panel: las pestañas empiezan sobre el contenido. */}
       <div className="titlebar-brand">
-        <img src={appIcon} alt="" className="titlebar-icon" />
-        <span className="titlebar-title">Socialite</span>
+        {isPrivateWindow ? (
+          <span className="titlebar-private">
+            <EyeOff size={16} /> {t('private.window.badge')}
+          </span>
+        ) : (
+          <>
+            <img src={appIcon} alt="" className="titlebar-icon" />
+            <span className="titlebar-title">Socialite</span>
+          </>
+        )}
       </div>
       <TabStrip />
       <div className="titlebar-drag-spacer" />

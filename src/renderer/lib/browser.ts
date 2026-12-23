@@ -1,5 +1,6 @@
 import { stripHash, isRecordableUrl, type Bookmark } from '../../shared/browser'
 import { useStore, type BrowserTab } from '../state/store'
+import { tr } from './i18n'
 import type { BrowserNavHandle } from '../components/BrowserWebview'
 
 // Los mandos de navegación de cada pestaña cargada (atrás, recargar, ir a…).
@@ -14,8 +15,9 @@ export function findBookmark(bookmarks: Bookmark[], tab: Pick<BrowserTab, 'profi
 export function toggleBookmark(tab: BrowserTab | null | undefined): void {
   if (!tab || !isRecordableUrl(tab.url)) return
   const existing = findBookmark(useStore.getState().bookmarks, tab)
-  if (existing) void window.socialite.removeBookmark(existing.id)
-  else void window.socialite.addBookmark(tab.profileId, tab.url, tab.title, tab.favicon)
+  const { toast } = useStore.getState()
+  if (existing) void window.socialite.removeBookmark(existing.id).then(() => toast(tr('toast.bookmarkRemoved'), 'info'))
+  else void window.socialite.addBookmark(tab.profileId, tab.url, tab.title, tab.favicon).then(() => toast(tr('toast.bookmarkAdded'), 'success'))
 }
 
 // Perfil al que pertenece lo que se está viendo en el navegador (marcadores, historial).

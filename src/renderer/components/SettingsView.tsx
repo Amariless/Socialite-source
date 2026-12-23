@@ -5,6 +5,7 @@ import { getCatalogEntry } from '../../shared/catalog'
 import Switch, { SwitchLabelContext } from './Switch'
 import ProfileModal from './ProfileModal'
 import DetectExtensionsModal from './DetectExtensionsModal'
+import ExtensionItem from './ExtensionItem'
 import type { DarkMode, DetectedBrowser, InstalledExtension, Profile, StorageUsage, UpdateStatus } from '../../shared/types'
 import { SEARCH_ENGINES, ZOOM_STEPS, isValidSearchTemplate, type SearchEngineId } from '../../shared/browser'
 import { LANGUAGES, type LangSetting, type TKey } from '../../shared/i18n'
@@ -472,6 +473,9 @@ function ExtensionsTab(): JSX.Element {
   const t = useT()
   const [extensionsList, setExtensionsList] = useState<InstalledExtension[]>([])
   const [detectOpen, setDetectOpen] = useState(false)
+  const [storeInput, setStoreInput] = useState('')
+  const [storeBusy, setStoreBusy] = useState(false)
+  const [storeError, setStoreError] = useState<string | null>(null)
 
   async function refresh(): Promise<void> {
     setExtensionsList(await window.socialite.listExtensions())
@@ -480,6 +484,23 @@ function ExtensionsTab(): JSX.Element {
   useEffect(() => {
     refresh()
   }, [])
+
+  async function addFromStore(): Promise<void> {
+    if (!storeInput.trim() || storeBusy) return
+    setStoreBusy(true)
+    setStoreError(null)
+    try {
+      const added = await window.socialite.addStoreExtension(storeInput)
+      useStore.getState().toast(t('toast.extensionAdded', { name: added.name }), 'success')
+      setStoreInput('')
+      refresh()
+    } catch (err) {
+      // Electron antepone "Error invoking remote method '…': Error: " al mensaje real.
+      setStoreError((err as Error).message.replace(/^.*?Error: /, ''))
+    } finally {
+      setStoreBusy(false)
+    }
+  }
 
   return (
     <div>
@@ -490,8 +511,35 @@ function ExtensionsTab(): JSX.Element {
         <span>{t('set.ext.banner')}</span>
       </div>
 
+      <div className="ext-store">
+        <label className="field-label" htmlFor="ext-store-input">
+          {t('set.ext.store')}
+        </label>
+        <div className="ext-store-row">
+          <input
+            id="ext-store-input"
+            className="text-input"
+            value={storeInput}
+            placeholder={t('set.ext.storePlaceholder')}
+            onChange={(e) => setStoreInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void addFromStore()}
+          />
+          <button className="btn btn-primary" disabled={storeBusy || !storeInput.trim()} onClick={() => void addFromStore()}>
+            <Download size={14} /> {storeBusy ? t('set.ext.storeBusy') : t('set.ext.storeAdd')}
+          </button>
+          <button className="btn btn-secondary" onClick={() => void window.socialite.openExternal('https://chromewebstore.google.com/category/extensions')}>
+            {t('set.ext.storeOpen')}
+          </button>
+        </div>
+        {storeError && (
+          <p className="ext-store-error" role="alert">
+            {storeError}
+          </p>
+        )}
+      </div>
+
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-        <button className="btn btn-primary" onClick={() => setDetectOpen(true)}>
+        <button className="btn btn-secondary" onClick={() => setDetectOpen(true)}>
           <Puzzle size={14} /> {t('set.ext.detect')}
         </button>
         <button
@@ -517,28 +565,16 @@ function ExtensionsTab(): JSX.Element {
       {extensionsList.length === 0 && <p className="section-desc">{t('set.ext.none')}</p>}
 
       {extensionsList.map((ext) => (
-        <div className="ext-row" key={ext.id}>
-          {ext.iconPath ? <img className="ext-icon" src={ext.iconPath} alt="" /> : <div className="ext-icon" />}
-          <div className="ext-meta">
-            <div className="ext-name">{ext.name}</div>
-            <div className="ext-sub">
-              v{ext.version} {ext.sourceBrowser ? `· ${ext.sourceBrowser}` : ''}
-            </div>
-          </div>
-          {ext.sourceBrowser === 'Firefox' && <span className="pill firefox">{t('common.experimental')}</span>}
-          <Switch on={ext.enabled} onChange={async (v) => { await window.socialite.toggleExtension(ext.id, v); refresh() }} />
-          <button
-            className="toolbar-icon-btn"
-            title={t('set.ext.remove')}
-            aria-label={t('set.ext.removeAria', { name: ext.name })}
-            onClick={async () => {
-              await window.socialite.removeExtension(ext.id)
-              refresh()
-            }}
-          >
-            <Trash2 size={14} />
-          </button>
-        </div>
+        <ExtensionItem
+          key={ext.id}
+          ext={ext}
+          onChanged={refresh}
+          onRemove={async () => {
+            await window.socialite.removeExtension(ext.id)
+            useStore.getState().toast(t('toast.extensionRemoved', { name: ext.name }), 'info')
+            refresh()
+          }}
+        />
       ))}
 
       {detectOpen && <DetectExtensionsModal onClose={() => setDetectOpen(false)} onImported={refresh} />}
@@ -887,7 +923,7 @@ function AboutTab(): JSX.Element {
       <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
         {t('set.about.text')}
       </p>
-      <p style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 16 }}>
+      <p style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 16 }}>
         {t('set.about.license')}
       </p>
     </div>
@@ -912,7 +948,7 @@ function UpdateMessage({ status }: { status: UpdateStatus }): JSX.Element {
     case 'unsupported':
       return <span>{status.reason}</span>
     case 'error':
-      return <span style={{ color: 'var(--danger)' }}>{t('update.error', { message: status.message })}</span>
+      return <span style={{ color: 'var(--danger-text)' }}>{t('update.error', { message: status.message })}</span>
     default:
       return <span>{t('update.idle')}</span>
   }

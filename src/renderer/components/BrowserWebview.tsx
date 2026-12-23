@@ -36,7 +36,7 @@ const UNSENT_TEXT = `(() => [...document.querySelectorAll('textarea, input:not([
   .some((e) => 'value' in e ? e.value !== e.defaultValue : e === document.activeElement && e.textContent.trim() !== ''))()`
 
 // Lo escrito en la barra de dirección → URL, según el buscador elegido en los ajustes.
-function resolveTyped(input: string): string | null {
+export function resolveTyped(input: string): string | null {
   const { searchEngine, customSearchUrl } = useStore.getState().state.settings
   return resolveInput(input, { searchEngine, customSearchUrl })
 }

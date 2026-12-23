@@ -165,6 +165,19 @@ export function isHexColor(value: unknown): value is string {
 }
 
 // ¿Oscuro? Decide si el texto de encima va en claro o en oscuro.
+// Color de texto (blanco o casi negro) que más contraste da sobre un fondo hexadecimal,
+// para las iniciales de una red cuando no hay icono.
+export function readableOn(hex: string): string {
+  const n = parseInt(hex.slice(1), 16)
+  const lin = (v: number): number => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255)
+  // Contraste con blanco (1,05 / (lum + 0,05)) frente al de #111 (luminancia 0,006).
+  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.056 ? '#ffffff' : '#111111'
+}
+
 export function isDarkColor(hex: string): boolean {
   const n = parseInt(hex.slice(1), 16)
   const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255

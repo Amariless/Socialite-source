@@ -6,6 +6,7 @@ import { getCatalogEntry } from '../../shared/catalog'
 import ServiceWebview from './ServiceWebview'
 import NativeViewSlot from './NativeViewSlot'
 import BrowserWebview, { type BrowserNavHandle } from './BrowserWebview'
+import InternalPage from './InternalPage'
 import BrowserAddressBar from './BrowserAddressBar'
 import BookmarksBar from './BookmarksBar'
 import HomeScreen from './HomeScreen'
@@ -18,6 +19,7 @@ import { navigateHistory } from '../lib/webview'
 import { toggleBookmark, tabNav } from '../lib/browser'
 import { useHibernation } from '../hooks/useHibernation'
 import { useT } from '../lib/i18n'
+import { isPrivateWindow } from '../lib/privateWindow'
 
 export default function MainArea(): JSX.Element {
   const t = useT()
@@ -41,7 +43,7 @@ export default function MainArea(): JSX.Element {
   const handleUnread = useCallback(
     (instanceId: string, count: number): void => {
       setUnread(instanceId, count)
-      window.socialite.reportUnread(instanceId, count)
+      if (!isPrivateWindow) window.socialite.reportUnread(instanceId, count)
     },
     [setUnread]
   )
@@ -147,7 +149,7 @@ export default function MainArea(): JSX.Element {
           if (inBrowser && activeTabId) tabNav.get(activeTabId)?.hardReload()
           break
         case 'private-tab':
-          s.openNewBrowserTab(undefined, { private: true })
+          s.openPrivateWindow()
           break
         case 'bookmark':
           toggleBookmark(s.browserTabs.find((x) => x.id === activeTabId))
@@ -286,7 +288,7 @@ export default function MainArea(): JSX.Element {
 
         {/* Igual con las pestañas: las de los otros perfiles siguen cargadas, ocultas. */}
         {preloadUrl &&
-          browserTabs.filter((tab) => !tab.closing).map((tab) => (
+          browserTabs.filter((tab) => !tab.closing && !tab.page).map((tab) => (
             <BrowserWebview
               key={tab.id}
               profileId={tab.profileId}
@@ -296,6 +298,12 @@ export default function MainArea(): JSX.Element {
               onUpdate={updateBrowserTab}
               registerNav={registerNav}
             />
+          ))}
+
+        {browserTabs
+          .filter((tab) => !tab.closing && tab.page)
+          .map((tab) => (
+            <InternalPage key={tab.id} tab={tab} visible={isBrowserView && tab.id === activeBrowserTabId} registerNav={registerNav} />
           ))}
       </div>
       </div>

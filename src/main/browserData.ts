@@ -328,28 +328,60 @@ export function updateVisitTitle(profileId: string, url: string, title: string):
   scheduleSave()
 }
 
-export function listHistory(profileId: string, query: string, limit: number): HistoryEntry[] {
+export function listHistory(profileId: string, query: string, limit: number, host?: string): HistoryEntry[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   return load()
-    .history.filter((h) => h.profileId === profileId && terms.every((t) => h.url.toLowerCase().includes(t) || h.title.toLowerCase().includes(t)))
+    .history.filter((h) => h.profileId === profileId && (!host || hostOf(h.url) === host) && terms.every((t) => h.url.toLowerCase().includes(t) || h.title.toLowerCase().includes(t)))
     .sort((a, b) => b.lastVisit - a.lastVisit)
     .slice(0, limit)
 }
 
-export function deleteHistory(ids: string[]): void {
+// Devuelve lo borrado, para poder deshacerlo.
+export function deleteHistory(ids: string[]): HistoryEntry[] {
   const set = new Set(ids)
   const d = load()
-  for (const h of d.history) if (set.has(h.id)) historyIndex.delete(key(h.profileId, h.url))
+  const gone = d.history.filter((h) => set.has(h.id))
+  for (const h of gone) historyIndex.delete(key(h.profileId, h.url))
   d.history = d.history.filter((h) => !set.has(h.id))
+  scheduleSave()
+  return gone
+}
+
+// Todo lo de un sitio en un perfil.
+export function deleteHistoryHost(profileId: string, host: string): HistoryEntry[] {
+  const ids = load()
+    .history.filter((h) => h.profileId === profileId && hostOf(h.url) === host)
+    .map((h) => h.id)
+  return deleteHistory(ids)
+}
+
+// Vuelve a poner entradas borradas (deshacer). Solo del perfil dado y con forma válida.
+export function restoreHistory(profileId: string, entries: HistoryEntry[]): void {
+  const d = load()
+  for (const e of entries) {
+    if (e.profileId !== profileId || typeof e.url !== 'string' || !isRecordableUrl(e.url) || historyIndex.has(key(profileId, e.url))) continue
+    const entry: HistoryEntry = {
+      id: typeof e.id === 'string' ? e.id.slice(0, 40) : nanoid(10),
+      profileId,
+      url: e.url.slice(0, 2000),
+      title: String(e.title ?? '').slice(0, 300),
+      lastVisit: Number(e.lastVisit) || Date.now(),
+      visits: Math.max(1, Number(e.visits) || 1)
+    }
+    d.history.push(entry)
+    historyIndex.set(key(profileId, entry.url), entry)
+  }
   scheduleSave()
 }
 
 // profileId null = todos los perfiles. `since` = ms desde el que borrar (0 = todo).
-export function clearHistory(profileId: string | null, since: number): void {
+export function clearHistory(profileId: string | null, since: number): number {
   const d = load()
+  const before = d.history.length
   d.history = d.history.filter((h) => !((profileId === null || h.profileId === profileId) && h.lastVisit >= since))
   historyIndex = new Map(d.history.map((h) => [key(h.profileId, h.url), h]))
   scheduleSave()
+  return before - d.history.length
 }
 
 export function topSites(profileId: string, n: number): HistoryEntry[] {

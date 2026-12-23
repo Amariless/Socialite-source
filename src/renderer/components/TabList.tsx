@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { X, EyeOff } from 'lucide-react'
+import { X, EyeOff, History as HistoryIcon } from 'lucide-react'
 import { useStore, type BrowserTab } from '../state/store'
 import { foldText, hostOf } from '../../shared/browser'
 import Favicon from './Favicon'
@@ -20,7 +20,7 @@ export default function TabList({ tabs, onClose }: { tabs: BrowserTab[]; onClose
   const [selected, setSelected] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const label = (tab: BrowserTab): string => (!tab.url || tab.url === 'about:blank' ? t('tab.new') : tab.title || hostOf(tab.url))
+  const label = (tab: BrowserTab): string => (tab.page === 'history' ? t('hist.title') : !tab.url || tab.url === 'about:blank' ? t('tab.new') : tab.title || hostOf(tab.url))
   const results = useMemo(() => {
     const q = foldText(query.trim())
     return tabs.filter((tab) => !tab.closing && (!q || foldText(`${label(tab)} ${tab.url}`).includes(q)))
@@ -67,10 +67,10 @@ export default function TabList({ tabs, onClose }: { tabs: BrowserTab[]; onClose
           {results.map((tab, i) => (
             <div key={tab.id} role="option" aria-selected={i === index} className={`tab-list-row${i === index ? ' selected' : ''}${tab.id === activeId ? ' current' : ''}`} onMouseMove={() => setSelected(i)}>
               <button className="tab-list-main" title={tab.url} onClick={() => pick(tab.id)}>
-                {tab.private ? <EyeOff size={14} /> : <Favicon src={tab.favicon} size={16} />}
+                {tab.page === 'history' ? <HistoryIcon size={14} /> : tab.private ? <EyeOff size={14} /> : <Favicon src={tab.favicon} size={16} />}
                 <span className="tab-list-text">
                   <span className="tab-list-title">{label(tab)}</span>
-                  {tab.url && tab.url !== 'about:blank' && <span className="tab-list-host">{hostOf(tab.url)}</span>}
+                  {tab.url && tab.url !== 'about:blank' && !tab.page && <span className="tab-list-host">{hostOf(tab.url)}</span>}
                 </span>
               </button>
               <button className="toolbar-icon-btn" aria-label={t('tab.closeNamed', { label: label(tab) })} title={t('tab.close')} onClick={() => closeBrowserTab(tab.id)}>

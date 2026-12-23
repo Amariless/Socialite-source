@@ -27,7 +27,7 @@ export default function DownloadsPanel({ onClose }: { onClose: () => void }): JS
         <div className="downloads-head">
           <strong>{t('dl.title')}</strong>
           {finished && (
-            <button className="downloads-clear" onClick={() => void window.socialite.clearDownloads()}>
+            <button className="downloads-clear" onClick={() => void window.socialite.clearDownloads().then(() => useStore.getState().toast(t('toast.downloadsCleared'), 'success'))}>
               <Trash2 size={13} /> {t('dl.clear')}
             </button>
           )}

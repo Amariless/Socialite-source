@@ -10,9 +10,10 @@ import CommandPalette from './components/CommandPalette'
 import ConfirmDialog from './components/ConfirmDialog'
 import UpdateNotice from './components/UpdateNotice'
 import BookmarksModal from './components/BookmarksModal'
-import HistoryModal from './components/HistoryModal'
+import ToastHost from './components/ToastHost'
 import { navigateHistory } from './lib/webview'
 import { useLang, useT } from './lib/i18n'
+import { isPrivateWindow } from './lib/privateWindow'
 
 export default function App(): JSX.Element {
   const t = useT()
@@ -31,7 +32,13 @@ export default function App(): JSX.Element {
   const activeProfile = useActiveProfile()
 
   useEffect(() => {
-    init()
+    init().then(() => {
+      // Una ventana privada arranca en el navegador, con una pestaña privada (o la
+      // dirección con la que se abrió).
+      if (!isPrivateWindow) return
+      const open = new URLSearchParams(window.location.search).get('open')
+      useStore.getState().openNewBrowserTab(open || undefined)
+    })
   }, [init])
 
   // Marco de la ventana: esquinas redondeadas en Linux (la ventana es transparente allí)
@@ -134,16 +141,16 @@ export default function App(): JSX.Element {
     <div className="app-root">
       <TitleBar />
       <div className="app-shell">
-        <ProfileRail />
+        {!isPrivateWindow && <ProfileRail />}
         <ServiceSidebar />
         <MainArea />
         {addServiceOpen && <AddServiceModal onClose={() => openAddService(false)} />}
         {settingsOpen && <SettingsView onClose={() => openSettings(false)} />}
         {commandPaletteOpen && <CommandPalette onClose={() => openCommandPalette(false)} />}
         {panel === 'bookmarks' && <BookmarksModal onClose={() => setPanel(null)} />}
-        {panel === 'history' && <HistoryModal onClose={() => setPanel(null)} />}
         <UpdateNotice />
         <ConfirmDialog />
+        <ToastHost />
       </div>
     </div>
   )

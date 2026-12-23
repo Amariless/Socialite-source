@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { Bookmark, HistoryEntry, DownloadItem, Suggestion, SessionTab } from '../shared/browser'
-import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, DetectedBrowser, CatalogService, UpdateStatus, StorageUsage, ZoomAction, ZoomState, ZoomTarget } from '../shared/types'
+import type { AppState, Profile, ServiceInstance, InstalledExtension, DetectedExtension, ExtensionScope, DetectedBrowser, CatalogService, UpdateStatus, StorageUsage, ZoomAction, ZoomState, ZoomTarget } from '../shared/types'
 import type { ResourceReport } from '../shared/types'
 
 const api = {
@@ -112,6 +112,9 @@ const api = {
   addDetectedExtension: (detected: DetectedExtension): Promise<InstalledExtension> => ipcRenderer.invoke('extensions:add-detected', detected),
   addUnpackedExtension: (): Promise<InstalledExtension | null> => ipcRenderer.invoke('extensions:add-unpacked'),
   addXpiExtension: (): Promise<InstalledExtension | null> => ipcRenderer.invoke('extensions:add-xpi'),
+  addStoreExtension: (input: string): Promise<InstalledExtension> => ipcRenderer.invoke('extensions:add-store', input),
+  openPrivateWindow: (profileId: string, url?: string): Promise<void> => ipcRenderer.invoke('window:open-private', profileId, url),
+  setExtensionScope: (id: string, scope: ExtensionScope): Promise<void> => ipcRenderer.invoke('extensions:set-scope', id, scope),
   removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
   toggleExtension: (id: string, enabled: boolean) => ipcRenderer.invoke('extensions:toggle', id, enabled),
 
@@ -148,9 +151,11 @@ const api = {
   exportBookmarks: (profileId: string): Promise<boolean> => ipcRenderer.invoke('browser:bookmarks-export', profileId),
   recordVisit: (profileId: string, url: string, title: string) => ipcRenderer.send('browser:visit', profileId, url, title),
   recordVisitTitle: (profileId: string, url: string, title: string) => ipcRenderer.send('browser:visit-title', profileId, url, title),
-  getHistory: (profileId: string, query: string, limit?: number): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:history', profileId, query, limit),
-  deleteHistory: (ids: string[]): Promise<void> => ipcRenderer.invoke('browser:history-delete', ids),
-  clearHistory: (profileId: string | null, since: number): Promise<void> => ipcRenderer.invoke('browser:history-clear', profileId, since),
+  getHistory: (profileId: string, query: string, limit?: number, host?: string): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:history', profileId, query, limit, host),
+  deleteHistory: (ids: string[]): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:history-delete', ids),
+  deleteHistoryHost: (profileId: string, host: string): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:history-delete-host', profileId, host),
+  restoreHistory: (profileId: string, entries: HistoryEntry[]): Promise<void> => ipcRenderer.invoke('browser:history-restore', profileId, entries),
+  clearHistory: (profileId: string | null, since: number): Promise<number> => ipcRenderer.invoke('browser:history-clear', profileId, since),
   getTopSites: (profileId: string): Promise<HistoryEntry[]> => ipcRenderer.invoke('browser:top-sites', profileId),
   suggestLocal: (profileId: string, query: string): Promise<Suggestion[]> => ipcRenderer.invoke('browser:suggest-local', profileId, query),
   suggestRemote: (query: string): Promise<string[]> => ipcRenderer.invoke('browser:suggest-remote', query),

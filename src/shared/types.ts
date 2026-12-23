@@ -152,6 +152,15 @@ export interface DetectedBrowser {
   path: string
 }
 
+// Dónde se usa una extensión: en todas las redes, solo en unas, o en todas menos unas.
+// Las claves son ids del catálogo (p. ej. "instagram") o BROWSER_TAB_INSTANCE_ID para
+// las pestañas del navegador.
+export type ExtensionScopeMode = 'all' | 'only' | 'except'
+export interface ExtensionScope {
+  mode: ExtensionScopeMode
+  services: string[]
+}
+
 export interface InstalledExtension {
   id: string
   name: string
@@ -160,6 +169,7 @@ export interface InstalledExtension {
   enabled: boolean
   iconPath?: string
   sourceBrowser?: string
+  scope?: ExtensionScope
 }
 
 export interface AppState {

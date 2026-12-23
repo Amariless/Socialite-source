@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { X, Download, Check } from 'lucide-react'
 import type { DetectedExtension } from '../../shared/types'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useStore } from '../state/store'
 import { useT } from '../lib/i18n'
 
 export default function DetectExtensionsModal({ onClose, onImported }: { onClose: () => void; onImported: () => void }): JSX.Element {
@@ -21,6 +22,7 @@ export default function DetectExtensionsModal({ onClose, onImported }: { onClose
   async function importOne(ext: DetectedExtension): Promise<void> {
     setImporting((prev) => new Set(prev).add(ext.id))
     await window.socialite.addDetectedExtension(ext)
+    useStore.getState().toast(t('toast.extensionAdded', { name: ext.name }), 'success')
     setItems((prev) => prev.map((i) => (i.id === ext.id ? { ...i, alreadyAdded: true } : i)))
     onImported()
   }

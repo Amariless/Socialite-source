@@ -1,9 +1,10 @@
 import { create } from 'zustand'
 import { nanoid } from 'nanoid'
-import type { AppState, CatalogService, ZoomState } from '../../shared/types'
+import type { AppState, CatalogService, Profile, ZoomState } from '../../shared/types'
 import { DEFAULT_SETTINGS } from '../../shared/types'
-import { registerCustomCatalog } from '../../shared/catalog'
+import { registerCustomCatalog, getCatalogEntry } from '../../shared/catalog'
 import type { Bookmark, DownloadItem, LoadErrorKind } from '../../shared/browser'
+import { PRIVATE_WINDOW_PROFILE, isPrivateWindow } from '../lib/privateWindow'
 
 export interface BrowserTab {
   id: string
@@ -21,6 +22,9 @@ export interface BrowserTab {
   pinned?: boolean
   // Pestaña privada: sesión en memoria, sin historial.
   private?: boolean
+  // Página propia de la app (no hay <webview>): el historial se abre como una pestaña más.
+  page?: 'history'
+
   muted?: boolean
   audible?: boolean
   // Identificador del contenido de su <webview>, una vez cargado (para el zoom).
@@ -34,7 +38,16 @@ export interface BrowserTab {
 }
 
 // Paneles del navegador que se abren por encima del contenido.
-export type BrowserPanel = 'bookmarks' | 'history' | 'downloads' | 'tabs' | null
+export type BrowserPanel = 'bookmarks' | 'history' | 'downloads' | 'extensions' | 'tabs' | null
+
+// Aviso breve que confirma lo que acaba de pasar (borrado, copia, guardado…).
+export interface Toast {
+  id: number
+  text: string
+  kind: 'success' | 'info' | 'error'
+  // Un botón en el propio aviso (p. ej. "Deshacer"); con él el aviso dura más.
+  action?: { label: string; run: () => void }
+}
 
 export interface ConfirmRequest {
   title: string
@@ -74,6 +87,7 @@ interface UiState {
   updateNoticeHeight: number
   // Diálogo de confirmación propio de la app (reemplaza al confirm() del sistema).
   confirmRequest: ConfirmRequest | null
+  toasts: Toast[]
 
   // Pestañas de navegador "normales" (no son redes fijas del perfil, viven en un
   // panel arriba, aparte de la lista de servicios). No se persisten entre reinicios.
@@ -120,10 +134,16 @@ interface UiState {
   // Muestra el diálogo y resuelve true si el usuario confirma, false si cancela.
   confirmAction: (opts: Omit<ConfirmRequest, 'resolve'>) => Promise<boolean>
   resolveConfirm: (ok: boolean) => void
+  toast: (text: string, kind?: Toast['kind'], action?: Toast['action']) => void
+  dismissToast: (id: number) => void
+  // Abre el historial como pestaña (o va a la que ya está abierta en este perfil).
+  openHistoryTab: () => void
+  // Abre una ventana privada del perfil activo (sin sesiones, como un incógnito).
+  openPrivateWindow: (url?: string) => void
 
   // `profileId` solo hace falta cuando la pide una red de otro perfil que sigue cargada;
   // `background` la abre sin cambiar a ella.
-  openNewBrowserTab: (url?: string, opts?: { private?: boolean; profileId?: string; background?: boolean }) => string
+  openNewBrowserTab: (url?: string, opts?: { private?: boolean; profileId?: string; background?: boolean; page?: 'history' }) => string
   togglePinTab: (id: string) => void
   // Pone la pestaña `id` en el lugar de `targetId` (arrastrar para reordenar).
   moveBrowserTab: (id: string, targetId: string) => void
@@ -144,6 +164,8 @@ interface UiState {
 // a dónde ir escribiendo en la barra de dirección, como una pestaña nueva de cualquier
 // navegador normal.
 const NEW_TAB_URL = 'about:blank'
+export const HISTORY_URL = 'socialite://history'
+let toastSeq = 0
 
 // Debe coincidir con la duración de la animación `tab-out` de global.css.
 const TAB_CLOSE_MS = 140
@@ -233,6 +255,7 @@ export const useStore = create<UiState>((set, get) => ({
   contextMenuOpen: false,
   updateNoticeHeight: 0,
   confirmRequest: null,
+  toasts: [],
 
   mainView: 'service',
   browserTabs: [],
@@ -262,9 +285,9 @@ export const useStore = create<UiState>((set, get) => ({
     }
     loadIcons()
     window.socialite.onServiceIconsChanged(loadIcons)
-    queueBackgroundLoads()
+    if (!isPrivateWindow) queueBackgroundLoads()
     // Se recuerda en qué redes estabas, también entre arranques (inicio: "Seguir en…").
-    useStore.subscribe((s, prev) => s.recentInstances !== prev.recentInstances && saveRecent(s.recentInstances))
+    if (!isPrivateWindow) useStore.subscribe((s, prev) => s.recentInstances !== prev.recentInstances && saveRecent(s.recentInstances))
 
     window.socialite.onZoomChanged((state) => {
       const name = zoomKey(state)
@@ -286,8 +309,10 @@ export const useStore = create<UiState>((set, get) => ({
         return { downloads, panel: fresh && prev.mainView === 'browser' && prev.panel === null ? 'downloads' : prev.panel }
       })
     })
-    await restoreBrowserSession()
-    startSessionSaver()
+    if (!isPrivateWindow) {
+      await restoreBrowserSession()
+      startSessionSaver()
+    }
 
     window.socialite.onStateChanged((incoming) => {
       registerCustomCatalog(incoming.customServices)
@@ -322,7 +347,7 @@ export const useStore = create<UiState>((set, get) => ({
       // Al matar la red se va su insignia de no leídos: ya no hay nada cargado que la
       // mantenga al día, y un número viejo se quedaría pegado en el icono para siempre.
       const { [instanceId]: _gone, ...unread } = prev.unread
-      window.socialite.reportUnread(instanceId, 0)
+      if (!isPrivateWindow) window.socialite.reportUnread(instanceId, 0)
       if (prev.activeInstanceId !== instanceId) {
         // No es la que se está viendo — se descarga de memoria sin cambiar la vista.
         return { everOpened, recentInstances, unread }
@@ -353,6 +378,31 @@ export const useStore = create<UiState>((set, get) => ({
     req?.resolve(ok)
   },
 
+  toast: (text, kind = 'success', action) => {
+    const id = ++toastSeq
+    // Máximo 3 a la vez: el más viejo se va.
+    set((prev) => ({ toasts: [...prev.toasts, { id, text, kind, ...(action ? { action } : {}) }].slice(-3) }))
+    setTimeout(() => get().dismissToast(id), action ? 7000 : kind === 'error' ? 6000 : 3200)
+  },
+  dismissToast: (id) => set((prev) => (prev.toasts.some((t) => t.id === id) ? { toasts: prev.toasts.filter((t) => t.id !== id) } : prev)),
+
+  openPrivateWindow: (url) => {
+    const id = activeProfile(get().state)?.id
+    if (id) void window.socialite.openPrivateWindow(id, url)
+  },
+
+  openHistoryTab: () => {
+    const { browserTabs, state } = get()
+    const profileId = activeProfile(state)?.id ?? ''
+    const open = browserTabs.find((t) => t.page === 'history' && t.profileId === profileId && !t.closing)
+    if (open) {
+      get().setActiveBrowserTab(open.id)
+      return
+    }
+    // En una ventana privada no hay historial que guardar, pero la página sigue siendo la del perfil.
+    get().openNewBrowserTab(HISTORY_URL, { page: 'history' })
+  },
+
   openNewBrowserTab: (url, opts) => {
     const id = nanoid(10)
     const { state } = get()
@@ -363,9 +413,11 @@ export const useStore = create<UiState>((set, get) => ({
       profileId,
       url: url || NEW_TAB_URL,
       title: '',
-      loading: !!url,
+      loading: !!url && !opts?.page,
       createdAt: Date.now(),
-      ...(opts?.private ? { private: true } : {})
+      // En una ventana privada todas las pestañas lo son.
+      ...(opts?.private || isPrivateWindow ? { private: true } : {}),
+      ...(opts?.page ? { page: opts.page } : {})
     }
     // Un enlace que abre una red de otro perfil se queda en las pestañas de ese perfil,
     // sin sacarte del que estás usando.
@@ -472,7 +524,8 @@ export const useStore = create<UiState>((set, get) => ({
       return { addressDrafts: { ...prev.addressDrafts, [id]: text } }
     }),
 
-  setPanel: (panel) => set({ panel }),
+  // El historial ya no es un panel desplegable sino una pestaña.
+  setPanel: (panel) => (panel === 'history' ? get().openHistoryTab() : set({ panel })),
 
   loadNewTabImage: () => {
     if (get().newTabImageLoaded) return
@@ -595,8 +648,23 @@ export async function openInstance(profileId: string, instanceId: string): Promi
   useStore.getState().setActiveInstance(instanceId)
 }
 
+// En una ventana privada no hay redes de vista nativa (Gmail, Outlook): su vista no admite
+// una sesión en memoria. Se cachea por perfil para no devolver un objeto nuevo cada vez.
+const privateProfiles = new WeakMap<Profile, Profile>()
+function forPrivateWindow(p: Profile): Profile {
+  let view = privateProfiles.get(p)
+  if (!view) {
+    view = { ...p, services: p.services.filter((s) => getCatalogEntry(s.catalogId)?.embedMode !== 'native') }
+    privateProfiles.set(p, view)
+  }
+  return view
+}
+
 export function activeProfile(state: AppState) {
-  return state.profiles.find((p) => p.id === state.settings.activeProfileId) ?? state.profiles[0] ?? null
+  // Una ventana privada se queda en el perfil desde el que se abrió.
+  const id = PRIVATE_WINDOW_PROFILE ?? state.settings.activeProfileId
+  const found = state.profiles.find((p) => p.id === id) ?? state.profiles[0] ?? null
+  return found && isPrivateWindow ? forPrivateWindow(found) : found
 }
 
 export function useActiveProfile() {

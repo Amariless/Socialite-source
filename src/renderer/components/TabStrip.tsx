@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, X, Copy, EyeOff, Pin, PinOff, Moon, Volume2, VolumeX, RotateCw, Link, LayoutGrid, ChevronDown, TriangleAlert } from 'lucide-react'
+import { Plus, X, Copy, EyeOff, History as HistoryIcon, Pin, PinOff, Moon, Volume2, VolumeX, RotateCw, Link, LayoutGrid, ChevronDown, TriangleAlert } from 'lucide-react'
 import { useStore, useActiveProfile } from '../state/store'
 import { tabNav } from '../lib/browser'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
@@ -77,7 +77,7 @@ export default function TabStrip(): JSX.Element {
       { label: tab.pinned ? t('tab.unpin') : t('tab.pin'), icon: tab.pinned ? PinOff : Pin, onClick: () => togglePinTab(tabId) },
       { label: tab.muted ? t('tab.unmute') : t('tab.mute'), icon: tab.muted ? Volume2 : VolumeX, onClick: () => updateBrowserTab(tabId, { muted: !tab.muted }) },
       { label: t('tab.sleep'), icon: Moon, disabled: !!tab.asleep || (inBrowserView && tabId === activeId), onClick: () => tabNav.get(tabId)?.sleep() },
-      { label: t('tab.copyUrl'), icon: Link, disabled: !canCopy, onClick: () => void navigator.clipboard.writeText(tab.url) },
+      { label: t('tab.copyUrl'), icon: Link, disabled: !canCopy, onClick: () => void navigator.clipboard.writeText(tab.url).then(() => useStore.getState().toast(t('toast.linkCopied'), 'success')) },
       { label: t('newtab.addCurrent'), icon: LayoutGrid, disabled: !canCopy || !!tab.private, onClick: () => void window.socialite.addShortcut(tab.profileId, tab.url, tab.title, tab.favicon) },
       { label: t('tab.close'), icon: X, separatorBefore: true, onClick: () => closeBrowserTab(tabId) },
       { label: t('tab.closeOthers'), icon: X, disabled: live.length < 2, onClick: () => closeOtherTabs(tabId) },
@@ -101,7 +101,7 @@ export default function TabStrip(): JSX.Element {
           // "Cargando…" en cada página hacía parpadear la tira.
           const tabLabel = tab.title || hostOf(tab.url) || t(tab.loading ? 'tab.loading' : 'tab.new')
           const blank = !tab.url || tab.url === 'about:blank'
-          const label = blank ? t('tab.new') : tabLabel
+          const label = tab.page === 'history' ? t('hist.title') : blank ? t('tab.new') : tabLabel
           const selected = inBrowserView && tab.id === activeId
           return (
             <div
@@ -164,6 +164,8 @@ export default function TabStrip(): JSX.Element {
                 <span className="tab-spinner" aria-hidden="true" />
               ) : tab.error ? (
                 <TriangleAlert size={14} className="browser-tab-private failed" />
+              ) : tab.page === 'history' ? (
+                <HistoryIcon size={14} className="browser-tab-favicon" />
               ) : tab.private ? (
                 <EyeOff size={14} className="browser-tab-private" />
               ) : (

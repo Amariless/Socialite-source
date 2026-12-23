@@ -117,7 +117,7 @@ export default function HomeScreen({ profile }: { profile: Profile }): JSX.Eleme
               return (
                 <button key={n.instance.instanceId} className={`home-tile${everOpened.has(n.instance.instanceId) ? '' : ' asleep'}`} aria-label={count > 0 ? t('sb.unreadAria', { name: n.name, count }) : everOpened.has(n.instance.instanceId) ? n.name : t('sb.asleep', { name: n.name })} onClick={() => void openInstance(profile.id, n.instance.instanceId)}>
                   <span className="home-tile-icon">
-                    <ServiceIcon service={n.entry} size={30} />
+                    <ServiceIcon service={n.entry} size={40} />
                     {count > 0 && <span className="home-badge">{count > 99 ? '99+' : count}</span>}
                   </span>
                   <span className="home-tile-label">{n.name}</span>

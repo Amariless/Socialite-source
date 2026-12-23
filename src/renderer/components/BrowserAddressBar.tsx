@@ -20,13 +20,15 @@ import {
   Settings2,
   BookMarked,
   Globe,
-  TriangleAlert
+  TriangleAlert,
+  Puzzle
 } from 'lucide-react'
 import { useStore, zoomKey } from '../state/store'
 import ZoomControl from './ZoomControl'
 import type { BrowserNavHandle } from './BrowserWebview'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu'
 import DownloadsPanel from './DownloadsPanel'
+import ExtensionsPanel from './ExtensionsPanel'
 import { looksLikeUrl, searchEngineName, type Suggestion } from '../../shared/browser'
 import { findBookmark, toggleBookmark } from '../lib/browser'
 import { useT } from '../lib/i18n'
@@ -219,7 +221,7 @@ export default function BrowserAddressBar({ activeNav }: { activeNav: BrowserNav
   function menuItems(): ContextMenuItem[] {
     const act = (action: string) => () => window.dispatchEvent(new CustomEvent('socialite:page-action', { detail: action }))
     return [
-      { label: t('tab.newPrivate'), icon: EyeOff, onClick: () => openNewBrowserTab(undefined, { private: true }) },
+      { label: t('tab.newPrivate'), icon: EyeOff, onClick: () => useStore.getState().openPrivateWindow() },
       { label: bookmark ? t('bm.remove') : t('bm.add'), icon: Star, disabled: !isHttp, checked: !!bookmark, separatorBefore: true, onClick: () => toggleBookmark(activeTab) },
       { label: t('bm.title'), icon: BookMarked, onClick: () => setPanel('bookmarks') },
       { label: t('hist.title'), icon: History, onClick: () => setPanel('history') },
@@ -323,6 +325,9 @@ export default function BrowserAddressBar({ activeNav }: { activeNav: BrowserNav
           <Download size={15} />
         </button>
       )}
+      <button className="toolbar-icon-btn" title={t('ext.panel.title')} aria-label={t('ext.panel.title')} aria-expanded={panel === 'extensions'} onClick={() => setPanel(panel === 'extensions' ? null : 'extensions')}>
+        <Puzzle size={15} />
+      </button>
       <button
         ref={menuBtnRef}
         className="toolbar-icon-btn"
@@ -338,6 +343,7 @@ export default function BrowserAddressBar({ activeNav }: { activeNav: BrowserNav
       </button>
 
       {panel === 'downloads' && <DownloadsPanel onClose={() => setPanel(null)} />}
+      {panel === 'extensions' && <ExtensionsPanel onClose={() => setPanel(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={() => setMenu(null)} />}
     </div>
   )

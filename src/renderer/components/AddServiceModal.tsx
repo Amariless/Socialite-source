@@ -191,7 +191,7 @@ function CustomServiceForm({
           onChange={(e) => setUrl(e.target.value)}
         />
       </div>
-      {error && <p style={{ color: 'var(--danger)', fontSize: 12.5, margin: 0 }}>{error}</p>}
+      {error && <p style={{ color: 'var(--danger-text)', fontSize: 13, margin: 0 }}>{error}</p>}
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="submit" className="btn btn-primary" disabled={!name.trim() || !url.trim() || busy}>
           {busy ? t('add.adding') : t('add.add')}

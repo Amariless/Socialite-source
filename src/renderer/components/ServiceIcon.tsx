@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { CatalogService } from '../../shared/types'
 import { useStore } from '../state/store'
 import { BRAND_ICONS } from '../brandIcons.generated'
+import { isHexColor, readableOn } from '../../shared/browser'
 
 function initials(name: string): string {
   return name
@@ -38,6 +39,7 @@ export default function ServiceIcon({
   const brandSvg = BRAND_ICONS[service.id]
   const tinted = useMemo(() => (brandSvg ? tint(brandSvg) : null), [brandSvg])
   const r = radius ?? 8
+  const ink = isHexColor(service.color) ? readableOn(service.color) : undefined
 
   // 0) Icono ya descargado y guardado en disco: se ve igual sin internet.
   if (savedIcon) {
@@ -85,7 +87,7 @@ export default function ServiceIcon({
     return (
       <div
         className="service-icon"
-        style={{ width: size, height: size, background: service.color, borderRadius: r, padding: size * 0.22 }}
+        style={{ width: size, height: size, background: service.color, color: ink, borderRadius: r, padding: size * 0.22 }}
         dangerouslySetInnerHTML={{ __html: tinted }}
       />
     )
@@ -95,7 +97,7 @@ export default function ServiceIcon({
   return (
     <div
       className="service-icon"
-      style={{ width: size, height: size, background: service.color, borderRadius: r, fontSize: size * 0.4 }}
+      style={{ width: size, height: size, background: service.color, color: ink, borderRadius: r, fontSize: size * 0.4 }}
     >
       {initials(service.name)}
     </div>

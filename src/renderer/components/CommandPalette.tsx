@@ -8,6 +8,8 @@ import Favicon from './Favicon'
 import { browserProfileId } from '../lib/browser'
 import { SETTINGS_TAB_LABEL, findSettings } from '../lib/settingsIndex'
 import { useT, profileLabel } from '../lib/i18n'
+import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 
 type Group = 'networks' | 'tabs' | 'actions' | 'settings' | 'bookmarks' | 'history' | 'web'
 
@@ -24,6 +26,9 @@ interface Result {
 // historial, ajustes y acciones) o buscar en la web.
 export default function CommandPalette({ onClose }: { onClose: () => void }): JSX.Element {
   const t = useT()
+  // Escape y Tab valen con el foco donde esté, no solo dentro del campo.
+  useEscapeClose(onClose)
+  const trapRef = useFocusTrap<HTMLDivElement>()
   const state = useStore((s) => s.state)
   const browserTabs = useStore((s) => s.browserTabs)
   const bookmarks = useStore((s) => s.bookmarks)
@@ -96,7 +101,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
     const action = (id: string, label: string, icon: ReactNode, run: () => void): Result => ({ id, group: 'actions', label, icon, run })
     const actions: Result[] = [
       action('new-tab', t('tab.new'), <Plus size={16} />, () => void store().openNewBrowserTab()),
-      action('private-tab', t('tab.newPrivate'), <EyeOff size={16} />, () => void store().openNewBrowserTab(undefined, { private: true })),
+      action('private-tab', t('tab.newPrivate'), <EyeOff size={16} />, () => store().openPrivateWindow()),
       action('add', t('sb.add'), <CirclePlus size={16} />, () => store().openAddService(true)),
       action('history', t('hist.title'), <History size={16} />, () => openPanel('history')),
       action('bookmarks', t('bm.title'), <BookMarked size={16} />, () => openPanel('bookmarks')),
@@ -151,15 +156,12 @@ export default function CommandPalette({ onClose }: { onClose: () => void }): JS
       if (results.length > 0) setSelected((index + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length)
     } else if (e.key === 'Enter' && results[index]) {
       pick(results[index])
-    } else if (e.key === 'Escape') {
-      e.stopPropagation()
-      onClose()
     }
   }
 
   return (
     <div className="modal-overlay command-overlay" onMouseDown={onClose}>
-      <div className="command-palette" role="dialog" aria-modal="true" aria-label={t('cmd.label')} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={trapRef} className="command-palette" role="dialog" aria-modal="true" aria-label={t('cmd.label')} onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
           className="command-input"

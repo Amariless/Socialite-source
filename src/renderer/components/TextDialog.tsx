@@ -46,7 +46,7 @@ export default function TextDialog({
             {label}
           </label>
           {multiline ? (
-            <textarea id="text-dialog" className="text-input css-editor" spellCheck={false} autoFocus maxLength={maxLength} value={value} onChange={(e) => setValue(e.target.value)} placeholder={'body { font-size: 15px; }'} />
+            <textarea id="text-dialog" className="text-input css-editor" spellCheck={false} autoFocus maxLength={maxLength} value={value} onChange={(e) => setValue(e.target.value)} placeholder={'body { zoom: 1.1; }'} />
           ) : (
             <input id="text-dialog" className="text-input" style={{ width: '100%' }} autoFocus maxLength={maxLength} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
           )}

@@ -1,11 +1,27 @@
 import { useEffect, useMemo, useState } from 'react'
-import { EyeOff, Search, Plus, Pin, Palette, Pencil, Trash2, ExternalLink, Image as ImageIcon, Check } from 'lucide-react'
-import { useStore } from '../state/store'
+import { EyeOff, Search, Plus, Pin, Palette, Pencil, Trash2, ExternalLink, Image as ImageIcon, Check, History, Download, Star, Trash, Shield } from 'lucide-react'
+import { useStore, useActiveProfile } from '../state/store'
+import { getCatalogEntry } from '../../shared/catalog'
+import { displayOrder } from '../../shared/groups'
+import ServiceIcon from './ServiceIcon'
+import { isPrivateWindow } from '../lib/privateWindow'
 import { NEWTAB_COLORS, hostColor, hostOf, isDarkColor, isHexColor, searchEngineName, stripHash, type Bookmark, type HistoryEntry } from '../../shared/browser'
 import ContextMenu from './ContextMenu'
 import SiteDialog from './SiteDialog'
 import Switch from './Switch'
-import { useLang, useT } from '../lib/i18n'
+import { useLang, useT, profileLabel } from '../lib/i18n'
+
+// Páginas útiles para añadir como acceso con un clic (nada de redes: esas ya están en el panel).
+const POPULAR_SITES: [string, string][] = [
+  ['Wikipedia', 'https://wikipedia.org'],
+  ['GitHub', 'https://github.com'],
+  ['YouTube', 'https://youtube.com'],
+  ['Google Maps', 'https://maps.google.com'],
+  ['Google Translate', 'https://translate.google.com'],
+  ['DeepL', 'https://deepl.com'],
+  ['Stack Overflow', 'https://stackoverflow.com'],
+  ['Internet Archive', 'https://archive.org']
+]
 
 // Lo que se ve en una pestaña en blanco: buscador, reloj, los accesos que el usuario fija
 // y las páginas que más visita, sobre el fondo que haya elegido. Se dibuja encima del
@@ -28,6 +44,9 @@ export default function NewTabPage({
   const image = useStore((s) => s.newTabImage)
   const loadImage = useStore((s) => s.loadNewTabImage)
   const focusAddressBar = useStore((s) => s.focusAddressBar)
+  const bookmarks = useStore((s) => s.bookmarks)
+  const profile = useActiveProfile()
+  const setActiveInstance = useStore((s) => s.setActiveInstance)
   const [top, setTop] = useState<HistoryEntry[]>([])
   const [favicons, setFavicons] = useState<Record<string, string>>({})
   const [now, setNow] = useState(() => new Date())
@@ -63,6 +82,23 @@ export default function NewTabPage({
   const pinned = new Set(shortcuts.map((s) => stripHash(s.url)))
   const frequent = top.filter((h) => !pinned.has(stripHash(h.url))).slice(0, 8)
 
+  // Páginas para añadir con un clic: primero tus marcadores, luego unas cuantas útiles. Se
+  // quitan las que ya están en los accesos.
+  const addSuggestions = useMemo(() => {
+    const fromBookmarks = bookmarks.filter((b) => b.profileId === profileId).map((b) => ({ title: b.title, url: b.url }))
+    const popular = POPULAR_SITES.map(([title, url]) => ({ title, url }))
+    const seen = new Set(shortcuts.map((x) => stripHash(x.url)))
+    return [...fromBookmarks, ...popular].filter((x) => !seen.has(stripHash(x.url)) && (seen.add(stripHash(x.url)), true)).slice(0, 16)
+  }, [bookmarks, profileId, shortcuts])
+
+  const hour = now.getHours()
+  const greeting = hour < 6 ? t('newtab.greet.night') : hour < 13 ? t('newtab.greet.morning') : hour < 20 ? t('newtab.greet.afternoon') : t('newtab.greet.evening')
+  const networks = profile
+    ? displayOrder(profile.services)
+        .map((s) => ({ instance: s, entry: getCatalogEntry(s.catalogId) }))
+        .filter((x): x is { instance: typeof x.instance; entry: NonNullable<typeof x.entry> } => !!x.entry)
+    : []
+
   const hasImage = bg === 'image' && !!image
   const color = isHexColor(bg) ? bg : null
   const tone = hasImage ? 'dark' : color ? (isDarkColor(color) ? 'dark' : 'light') : undefined
@@ -70,11 +106,35 @@ export default function NewTabPage({
 
   if (isPrivate) {
     return (
-      <div className="newtab">
-        <div className="newtab-content newtab-private">
-          <EyeOff size={30} />
-          <h2>{t('newtab.private')}</h2>
-          <p>{t('newtab.private.desc')}</p>
+      <div className="newtab newtab-private-page">
+        <div className="private-card">
+          <div className="private-badge">
+            <EyeOff size={30} />
+          </div>
+          <h2>{isPrivateWindow ? t('private.window.title') : t('newtab.private')}</h2>
+          <p className="private-lead">{isPrivateWindow ? t('private.window.lead') : t('newtab.private.desc')}</p>
+          <button className="private-search" onClick={focusAddressBar}>
+            <Search size={16} />
+            <span>{t('tab.address', { engine })}</span>
+          </button>
+          <div className="private-cols">
+            <div>
+              <h3>{t('private.notSaved')}</h3>
+              <ul>
+                <li><History size={15} />{t('private.item.history')}</li>
+                <li><Shield size={15} />{t('private.item.cookies')}</li>
+                <li><Trash size={15} />{t('private.item.sessions')}</li>
+              </ul>
+            </div>
+            <div>
+              <h3>{t('private.saved')}</h3>
+              <ul>
+                <li><Download size={15} />{t('private.item.downloads')}</li>
+                <li><Star size={15} />{t('private.item.bookmarks')}</li>
+              </ul>
+            </div>
+          </div>
+          <p className="private-foot">{t('private.foot')}</p>
         </div>
       </div>
     )
@@ -108,16 +168,38 @@ export default function NewTabPage({
             <span>{now.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
           </div>
         )}
+        {profile && (
+          <p className="newtab-greeting">
+            {greeting}, <strong>{profileLabel(profile, t)}</strong>
+          </p>
+        )}
 
         <button className="newtab-search" onClick={focusAddressBar}>
           <Search size={16} />
           <span>{t('tab.address', { engine })}</span>
         </button>
 
+        {networks.length > 0 && (
+          <section className="newtab-section">
+            <h3>{t('newtab.networks')}</h3>
+            <div className="newtab-networks">
+              {networks.map(({ instance, entry }) => (
+                <button key={instance.instanceId} className="newtab-network" title={instance.customName || entry.name} onClick={() => setActiveInstance(instance.instanceId)}>
+                  <ServiceIcon service={entry} size={26} radius={8} />
+                  <span>{instance.customName || entry.name}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="newtab-section">
+        <h3>{t('newtab.shortcuts')}</h3>
         <div className="newtab-grid">
-          {shortcuts.map((s) => (
+          {shortcuts.map((s, i) => (
             <div
               key={s.id}
+              style={{ ['--i' as string]: i }}
               className={`newtab-tile${dragId === s.id ? ' dragging' : ''}${dropId === s.id ? ' drop-target' : ''}`}
               draggable
               onDragStart={(e) => {
@@ -158,9 +240,10 @@ export default function NewTabPage({
             <span className="newtab-tile-label">{t('newtab.add')}</span>
           </button>
         </div>
+        </section>
 
         {settings.newTabFrequent && frequent.length > 0 && (
-          <section className="newtab-frequent">
+          <section className="newtab-frequent newtab-section">
             <h3>{t('newtab.frequent')}</h3>
             <div className="newtab-grid">
               {frequent.map((h) => (
@@ -244,11 +327,23 @@ export default function NewTabPage({
           items={[
             { label: t('bm.openNew'), icon: ExternalLink, onClick: () => useStore.getState().openNewBrowserTab(menu.shortcut.url) },
             { label: t('bm.edit'), icon: Pencil, onClick: () => setEditing(menu.shortcut) },
-            { label: t('newtab.removeShortcut'), icon: Trash2, danger: true, separatorBefore: true, onClick: () => void window.socialite.removeShortcut(menu.shortcut.id) }
+            { label: t('newtab.removeShortcut'), icon: Trash2, danger: true, separatorBefore: true, onClick: () => void window.socialite.removeShortcut(menu.shortcut.id).then(() => useStore.getState().toast(t('toast.shortcutRemoved'), 'info')) }
           ]}
         />
       )}
-      {adding && <SiteDialog title={t('newtab.add')} onSave={(title, url) => void window.socialite.addShortcut(profileId, url, title)} onClose={() => setAdding(false)} />}
+      {adding && (
+        <SiteDialog
+          title={t('newtab.add')}
+          hint={t('newtab.add.hint')}
+          suggestions={addSuggestions}
+          suggestionsLabel={t('newtab.suggested')}
+          onSave={(title, url) => {
+            void window.socialite.addShortcut(profileId, url, title)
+            useStore.getState().toast(t('toast.shortcutAdded', { name: title }), 'success')
+          }}
+          onClose={() => setAdding(false)}
+        />
+      )}
       {editing && (
         <SiteDialog
           title={t('bm.edit')}

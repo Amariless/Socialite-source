@@ -8,7 +8,7 @@ import { is } from './is'
 import store, { ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
 import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
-import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService } from '../shared/types'
+import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService, ExtensionScope } from '../shared/types'
 import { BROWSER_TAB_ARG, BROWSER_TAB_INSTANCE_ID, MAX_CUSTOM_CSS, MAX_GROUP_NAME, PRIVATE_TAB_INSTANCE_ID, isFreeBrowserInstance } from '../shared/types'
 import * as browserData from './browserData'
 import * as downloads from './downloads'
@@ -47,6 +47,22 @@ import { spawn } from 'child_process'
 const UPDATE_ARG = '--update'
 
 let mainWindow: BrowserWindow | null = null
+
+// Ventanas privadas: la misma interfaz, fija en un perfil, con sesiones en memoria que se
+// borran al cerrarlas. Se guarda qué sesiones abrió cada una para vaciarlas al cerrar.
+const privateWindows = new Map<number, { profileId: string; partitions: Set<string> }>()
+// La interfaz a la que pertenece un contenido: él mismo, o la ventana que aloja su <webview>.
+const uiOf = (wc: Electron.WebContents): Electron.WebContents => wc.hostWebContents ?? wc
+function privateWinOf(wc: Electron.WebContents): { id: number; profileId: string; partitions: Set<string> } | null {
+  const win = BrowserWindow.fromWebContents(uiOf(wc))
+  const info = win ? privateWindows.get(win.id) : undefined
+  return win && info ? { id: win.id, ...info } : null
+}
+function broadcast(channel: string, ...args: unknown[]): void {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, ...args)
+}
+// Cada ventana, ante la interfaz que la dibuja: ventana de la que viene un mensaje.
+const windowOf = (e: { sender: Electron.WebContents }): BrowserWindow | null => BrowserWindow.fromWebContents(e.sender)
 let tray: Tray | null = null
 let isQuitting = false
 const partitionSessions = new Map<string, Session>()
@@ -62,9 +78,7 @@ let startupCleanupDone: Promise<unknown> = Promise.resolve()
 }
 
 function broadcastState(): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('state:changed', store.store as AppState)
-  }
+  broadcast('state:changed', store.store as AppState)
 }
 
 initDarkMode((wc) => {
@@ -91,9 +105,7 @@ store.onDidChange('settings', (next, previous) => {
   reapplyAllDarkModes()
   if (next?.defaultZoom !== previous?.defaultZoom) reapplyZoom()
 })
-onZoomChanged((state) => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('zoom:changed', state)
-})
+onZoomChanged((state) => broadcast('zoom:changed', state))
 nativeViews.setGuestFocusHandler((profileId, instanceId) => handleGuestFocus(profileId, instanceId))
 
 registerCustomCatalog(store.get('customServices'))
@@ -110,7 +122,9 @@ store.onDidAnyChange(() => {
   }, 40)
 })
 
-function partitionFor(profileId: string, instanceId: string): string {
+function partitionFor(profileId: string, instanceId: string, privateWin?: number): string {
+  // En una ventana privada TODO vive en memoria, aparte de las sesiones normales.
+  if (privateWin !== undefined) return `private-w${privateWin}-${profileId}__${instanceId}`
   // Las pestañas privadas usan una sesión sin `persist:`: vive solo en memoria.
   if (instanceId === PRIVATE_TAB_INSTANCE_ID) return `private-${profileId}`
   return `persist:${profileId}__${instanceId}`
@@ -122,9 +136,11 @@ function metaCatalogId(profileId: string, instanceId: string): string | undefine
 
 // `from` es la sesión que pide la pestaña: se abre en su perfil, y privada si ella lo es.
 // `background`: se abre sin cambiar de pestaña (Ctrl + clic o botón central).
-function sendOpenTab(raw: unknown, from?: { profileId: string; instanceId: string } | null, background = false): void {
+// `ui`: la interfaz que debe abrir la pestaña (la de la ventana desde la que se pidió).
+function sendOpenTab(raw: unknown, from?: { profileId: string; instanceId: string } | null, background = false, ui?: Electron.WebContents): void {
   const url = safeHttpUrl(raw)
-  if (url) mainWindow?.webContents.send('browser:open-tab', url, from?.instanceId === PRIVATE_TAB_INSTANCE_ID, from?.profileId, background)
+  const target = ui ?? mainWindow?.webContents
+  if (url && target && !target.isDestroyed()) target.send('browser:open-tab', url, from?.instanceId === PRIVATE_TAB_INSTANCE_ID, from?.profileId, background)
 }
 
 // Cuánto vale un clic o una tecla para que la página pueda abrir una pestaña.
@@ -132,7 +148,7 @@ const POPUP_GESTURE_MS = 5000
 const GESTURES = new Set(['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown', 'gestureTap', 'touchEnd'])
 
 // ¿Se está viendo el panel de navegador? Lo avisa la interfaz; decide qué atajos se interceptan.
-let browserViewActive = false
+const browserViewActive = new Map<number, boolean>()
 
 // Las vistas nativas no tienen barra de búsqueda y su zoom lo lleva main/zoom.ts.
 const NOT_IN_NATIVE = /^(find|hard-reload|zoom-)/
@@ -141,10 +157,11 @@ const NOT_IN_NATIVE = /^(find|hard-reload|zoom-)/
 // pasa a la interfaz.
 function forwardShortcuts(wc: Electron.WebContents, native = false): void {
   wc.on('before-input-event', (event, input) => {
-    const action = browserShortcutFromInput(input, browserViewActive)
+    const ui = uiOf(wc)
+    const action = browserShortcutFromInput(input, browserViewActive.get(ui.id) ?? false)
     if (!action || (native && NOT_IN_NATIVE.test(action))) return
     event.preventDefault()
-    mainWindow?.webContents.send('shortcut:action', action)
+    if (!ui.isDestroyed()) ui.send('shortcut:action', action)
   })
 }
 
@@ -192,9 +209,9 @@ const TRUSTED_ONLY_PERMISSIONS = ['media', 'display-capture']
 // webContents (p.ej. cuando gana el foco por un clic en una notificación) hasta saber
 // qué red y qué perfil es — sin tener que parsear la cadena de la partición, que podría
 // ser ambigua si algún id generado contuviera el separador "__".
-const partitionMeta = new Map<string, { profileId: string; instanceId: string }>()
+const partitionMeta = new Map<string, { profileId: string; instanceId: string; privateWin?: number }>()
 
-function metaForSession(ses: Session): { profileId: string; instanceId: string } | null {
+function metaForSession(ses: Session): { profileId: string; instanceId: string; privateWin?: number } | null {
   for (const [partition, meta] of partitionMeta) {
     if (partitionSessions.get(partition) === ses) return meta
   }
@@ -202,11 +219,11 @@ function metaForSession(ses: Session): { profileId: string; instanceId: string }
 }
 
 // Configura filtrado de rastreadores + permisos + extensiones por partición, una sola vez por partición.
-function configurePartition(partition: string, profileId: string, instanceId: string): void {
+function configurePartition(partition: string, profileId: string, instanceId: string, privateWin?: number): void {
   if (partitionSessions.has(partition)) return
   const ses = session.fromPartition(partition)
   partitionSessions.set(partition, ses)
-  partitionMeta.set(partition, { profileId, instanceId })
+  partitionMeta.set(partition, { profileId, instanceId, ...(privateWin !== undefined ? { privateWin } : {}) })
   const isAdHocBrowserTab = isFreeBrowserInstance(instanceId)
 
   ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
@@ -235,7 +252,7 @@ function configurePartition(partition: string, profileId: string, instanceId: st
 
   ses.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     if (permission === 'notifications') {
-      callback(isNotificationAllowedForInstance(instanceId))
+      callback(privateWin === undefined && isNotificationAllowedForInstance(instanceId))
       return
     }
     if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) {
@@ -246,7 +263,7 @@ function configurePartition(partition: string, profileId: string, instanceId: st
   })
 
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    if (permission === 'notifications') return isNotificationAllowedForInstance(instanceId)
+    if (permission === 'notifications') return privateWin === undefined && isNotificationAllowedForInstance(instanceId)
     if (TRUSTED_ONLY_PERMISSIONS.includes(permission)) return originAllowed(requestingOrigin)
     return ALWAYS_ALLOWED_PERMISSIONS.includes(permission)
   })
@@ -288,15 +305,24 @@ function configurePartition(partition: string, profileId: string, instanceId: st
 
   ses.setUserAgent(app.userAgentFallback)
 
-  // Las extensiones no se cargan en las pestañas privadas.
-  if (instanceId !== PRIVATE_TAB_INSTANCE_ID) {
-    extensions.syncExtensionsForSession(partition, ses).catch((err) => console.warn('[Socialite] sync extensiones:', err))
+  // Las extensiones no se cargan en las pestañas ni ventanas privadas.
+  if (instanceId !== PRIVATE_TAB_INSTANCE_ID && privateWin === undefined) {
+    extensions.syncExtensionsForSession(partition, ses, extensionScopeKey(profileId, instanceId)).catch((err) => console.warn('[Socialite] sync extensiones:', err))
   }
+}
+
+// Con qué clave se compara el "dónde se usa" de una extensión: el id de catálogo de la
+// red, o el del navegador en las pestañas libres.
+function extensionScopeKey(profileId: string, instanceId: string): string | undefined {
+  return instanceId === BROWSER_TAB_INSTANCE_ID ? BROWSER_TAB_INSTANCE_ID : metaCatalogId(profileId, instanceId)
 }
 
 async function resyncAllExtensions(): Promise<void> {
   for (const [partition, ses] of partitionSessions) {
-    await extensions.syncExtensionsForSession(partition, ses)
+    const meta = partitionMeta.get(partition)
+    // Las pestañas y ventanas privadas no llevan extensiones.
+    if (!meta || meta.instanceId === PRIVATE_TAB_INSTANCE_ID || meta.privateWin !== undefined) continue
+    await extensions.syncExtensionsForSession(partition, ses, extensionScopeKey(meta.profileId, meta.instanceId))
   }
 }
 
@@ -415,6 +441,125 @@ function handleGuestFocus(profileId: string, instanceId: string): void {
 
 let uiCrashes: number[] = []
 
+// Lo que comparten la ventana principal y las privadas: los <webview> solo cargan nuestro
+// preload y quedan aislados, los atajos y los enlaces que abren pestañas van a la interfaz
+// de ESA ventana, y la interfaz nunca navega a contenido remoto.
+function hookWindow(win: BrowserWindow, isPrivate: boolean): void {
+  // Sin esto, Chromium limita agresivamente los timers de cualquier <webview> que no
+  // esté visible (aunque siga "abierto" de fondo, incluida la ventana minimizada o en
+  // la bandeja). WhatsApp Web depende de un websocket con heartbeat constante para
+  // mantener la sesión enlazada; si se limita el tiempo suficiente, el socket muere,
+  // WhatsApp lo trata como una desconexión real y al volver hay que recargar todo — y,
+  // si pasa demasiado tiempo así, cierra la sesión y pide escanear el QR de nuevo.
+  // Los <webview> solo pueden cargar nuestro preload y deben quedar aislados: aunque el
+  // código de la interfaz fallara, un webview nunca recibe Node ni abre ventanas libres.
+  win.webContents.on('will-attach-webview', (_e, webPreferences, params) => {
+    // Siempre y solo nuestro preload, sin importar lo que pida el atributo del <webview>.
+    webPreferences.preload = join(__dirname, '../preload/webview.js')
+    // El preload se comporta distinto en una pestaña de navegador que en una red.
+    const meta = partitionMeta.get(params.partition ?? '')
+    webPreferences.additionalArguments = meta && isFreeBrowserInstance(meta.instanceId) ? [BROWSER_TAB_ARG] : []
+    webPreferences.nodeIntegration = false
+    webPreferences.nodeIntegrationInSubFrames = false
+    webPreferences.contextIsolation = true
+    webPreferences.webSecurity = true
+    webPreferences.allowRunningInsecureContent = false
+  })
+  // La ventana de la interfaz nunca debe navegar a contenido remoto (heredaría el
+  // preload con acceso al API de Socialite).
+  win.webContents.on('will-navigate', (e, url) => {
+    const dev = process.env['ELECTRON_RENDERER_URL']
+    if (url.startsWith('file://') || (dev && url.startsWith(dev))) return
+    e.preventDefault()
+    const safe = safeHttpUrl(url)
+    if (safe) sendOpenTab(safe, null, false, win.webContents)
+  })
+
+  win.webContents.on('did-attach-webview', (_e, webContents) => {
+    const owner = metaForSession(webContents.session)
+    // Las redes no se frenan al quedar ocultas (ver arriba). Las pestañas del navegador sí,
+    // como en cualquier navegador: muchas pestañas a toda máquina vuelven lenta la app.
+    if (!owner || !isFreeBrowserInstance(owner.instanceId)) webContents.setBackgroundThrottling(false)
+    if (owner) attachZoom(webContents, owner)
+    // Dirección del enlace sobre el que está el ratón (se enseña abajo a la izquierda).
+    webContents.on('update-target-url', (_e, target) => !win.isDestroyed() && win.webContents.send('link:hover', target))
+    if (owner && !isFreeBrowserInstance(owner.instanceId)) trackCustomCss(webContents, owner.instanceId)
+    attachContextMenu(webContents, (url) => sendOpenTab(url, metaForSession(webContents.session), false, win.webContents))
+    // Un enlace que la propia página intenta abrir en pestaña/ventana nueva
+    // (target=_blank, window.open(), "compartir esto"...) — en vez de dejar que
+    // Electron abra una ventana nativa aparte, lo mandamos al panel de pestañas de
+    // navegador de la propia app, como haría cualquier navegador normal. Aplica igual
+    // a las redes del catálogo que a las pestañas de navegador (una pestaña puede abrir
+    // otra). Ojo: esto solo cubre enlaces que la página abre con target=_blank/
+    // window.open() — un sitio que navega en el mismo marco (o maneja el clic con su
+    // propio router, como algunos enlaces de WhatsApp) no pasa por aquí; para ESE caso
+    // el menú de clic derecho ("Abrir enlace en nueva pestaña") es la vía universal,
+    // igual que en cualquier navegador real.
+    // Solo si vienes de hacer clic o pulsar una tecla en ella: así los anuncios no abren
+    // pestañas por su cuenta.
+    let lastGesture = 0
+    webContents.on('input-event', (_event, input) => {
+      if (GESTURES.has(input.type)) lastGesture = Date.now()
+    })
+    webContents.setWindowOpenHandler(({ url, disposition }) => {
+      if (Date.now() - lastGesture < POPUP_GESTURE_MS) sendOpenTab(url, metaForSession(webContents.session), disposition === 'background-tab', win.webContents)
+      return { action: 'deny' }
+    })
+    // Los atajos de teclado normales de un navegador (Ctrl+T, Ctrl+W...) los interpreta
+    // el renderer — pero un <webview> es un proceso de contenido aparte: si el foco está
+    // dentro (escribiendo en WhatsApp, por ejemplo), esas teclas nunca le llegan al
+    // `window` de nuestra propia página. Los interceptamos aquí, en el propio guest,
+    // ANTES de que el sitio los reciba, y se los reenviamos al renderer para que decida
+    // qué hacer (sabe si estás en una pestaña de navegador o en una red, y cuál).
+    forwardShortcuts(webContents)
+    // No interceptamos la Notification API (ver preload/webview.ts), así que el clic en
+    // una notificación lo maneja el propio sitio — casi todos llaman a algo como
+    // `window.focus()` sobre su propia página al hacer clic. Cuando eso pasa en una red
+    // que ahora mismo NO se está mostrando, lo tomamos como "quiere ver esto" — traemos
+    // la ventana al frente y le pedimos al renderer que cambie a esa red (y de perfil,
+    // si hace falta). Es lo más parecido a un "responder desde la notificación" que se
+    // puede lograr sin automatizar el DOM de cada red.
+    webContents.on('focus', () => {
+      const meta = metaForSession(webContents.session)
+      if (!meta || isFreeBrowserInstance(meta.instanceId) || meta.privateWin !== undefined) return
+      handleGuestFocus(meta.profileId, meta.instanceId)
+    })
+  })
+
+  // Si la interfaz se recarga (o se recupera de un cuelgue), lo que dependía de ella se
+  // suelta: los atajos en pausa y las vistas nativas, que si no quedaban flotando encima.
+  if (!isPrivate) {
+    win.webContents.on('did-navigate', () => {
+      setShortcutsPaused(false)
+      nativeViews.destroyAllNativeViews(win)
+    })
+  }
+
+  // Mismo interceptor que arriba, para cuando el foco está en la propia app (la barra
+  // lateral, un modal...) y no dentro de ningún <webview>.
+  forwardShortcuts(win.webContents)
+
+  const notifyMaximizedState = (): void => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('window:maximized-changed', win.isMaximized())
+    }
+  }
+  // Windows y Linux (X11) entregan los botones atrás/adelante del ratón como "app-command".
+  win.on('app-command', (_e, command) => {
+    if (command === 'browser-backward') win.webContents.send('shortcut:action', 'back')
+    if (command === 'browser-forward') win.webContents.send('shortcut:action', 'forward')
+  })
+  win.on('maximize', notifyMaximizedState)
+  win.on('unmaximize', notifyMaximizedState)
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    // Enlaces externos (p.ej. "abrir en el navegador", oauth de terceros que se sale del flujo) → navegador del sistema.
+    const safe = safeHttpUrl(url, true)
+    if (safe) void shell.openExternal(safe)
+    return { action: 'deny' }
+  })
+}
+
 function createWindow(): void {
   const saved = loadWindowState()
   mainWindow = new BrowserWindow({
@@ -447,99 +592,8 @@ function createWindow(): void {
   Menu.setApplicationMenu(null)
   if (getSettings().alwaysOnTop) mainWindow.setAlwaysOnTop(true)
 
-  // Sin esto, Chromium limita agresivamente los timers de cualquier <webview> que no
-  // esté visible (aunque siga "abierto" de fondo, incluida la ventana minimizada o en
-  // la bandeja). WhatsApp Web depende de un websocket con heartbeat constante para
-  // mantener la sesión enlazada; si se limita el tiempo suficiente, el socket muere,
-  // WhatsApp lo trata como una desconexión real y al volver hay que recargar todo — y,
-  // si pasa demasiado tiempo así, cierra la sesión y pide escanear el QR de nuevo.
-  // Los <webview> solo pueden cargar nuestro preload y deben quedar aislados: aunque el
-  // código de la interfaz fallara, un webview nunca recibe Node ni abre ventanas libres.
-  mainWindow.webContents.on('will-attach-webview', (_e, webPreferences, params) => {
-    // Siempre y solo nuestro preload, sin importar lo que pida el atributo del <webview>.
-    webPreferences.preload = join(__dirname, '../preload/webview.js')
-    // El preload se comporta distinto en una pestaña de navegador que en una red.
-    const meta = partitionMeta.get(params.partition ?? '')
-    webPreferences.additionalArguments = meta && isFreeBrowserInstance(meta.instanceId) ? [BROWSER_TAB_ARG] : []
-    webPreferences.nodeIntegration = false
-    webPreferences.nodeIntegrationInSubFrames = false
-    webPreferences.contextIsolation = true
-    webPreferences.webSecurity = true
-    webPreferences.allowRunningInsecureContent = false
-  })
   hookTabWake(mainWindow.webContents)
-
-  // La ventana de la interfaz nunca debe navegar a contenido remoto (heredaría el
-  // preload con acceso al API de Socialite).
-  mainWindow.webContents.on('will-navigate', (e, url) => {
-    const dev = process.env['ELECTRON_RENDERER_URL']
-    if (url.startsWith('file://') || (dev && url.startsWith(dev))) return
-    e.preventDefault()
-    const safe = safeHttpUrl(url)
-    if (safe) sendOpenTab(safe)
-  })
-
-  mainWindow.webContents.on('did-attach-webview', (_e, webContents) => {
-    const owner = metaForSession(webContents.session)
-    // Las redes no se frenan al quedar ocultas (ver arriba). Las pestañas del navegador sí,
-    // como en cualquier navegador: muchas pestañas a toda máquina vuelven lenta la app.
-    if (!owner || !isFreeBrowserInstance(owner.instanceId)) webContents.setBackgroundThrottling(false)
-    if (owner) attachZoom(webContents, owner)
-    // Dirección del enlace sobre el que está el ratón (se enseña abajo a la izquierda).
-    webContents.on('update-target-url', (_e, target) => mainWindow?.webContents.send('link:hover', target))
-    if (owner && !isFreeBrowserInstance(owner.instanceId)) trackCustomCss(webContents, owner.instanceId)
-    attachContextMenu(webContents, (url) => sendOpenTab(url, metaForSession(webContents.session)))
-    // Un enlace que la propia página intenta abrir en pestaña/ventana nueva
-    // (target=_blank, window.open(), "compartir esto"...) — en vez de dejar que
-    // Electron abra una ventana nativa aparte, lo mandamos al panel de pestañas de
-    // navegador de la propia app, como haría cualquier navegador normal. Aplica igual
-    // a las redes del catálogo que a las pestañas de navegador (una pestaña puede abrir
-    // otra). Ojo: esto solo cubre enlaces que la página abre con target=_blank/
-    // window.open() — un sitio que navega en el mismo marco (o maneja el clic con su
-    // propio router, como algunos enlaces de WhatsApp) no pasa por aquí; para ESE caso
-    // el menú de clic derecho ("Abrir enlace en nueva pestaña") es la vía universal,
-    // igual que en cualquier navegador real.
-    // Solo si vienes de hacer clic o pulsar una tecla en ella: así los anuncios no abren
-    // pestañas por su cuenta.
-    let lastGesture = 0
-    webContents.on('input-event', (_event, input) => {
-      if (GESTURES.has(input.type)) lastGesture = Date.now()
-    })
-    webContents.setWindowOpenHandler(({ url, disposition }) => {
-      if (Date.now() - lastGesture < POPUP_GESTURE_MS) sendOpenTab(url, metaForSession(webContents.session), disposition === 'background-tab')
-      return { action: 'deny' }
-    })
-    // Los atajos de teclado normales de un navegador (Ctrl+T, Ctrl+W...) los interpreta
-    // el renderer — pero un <webview> es un proceso de contenido aparte: si el foco está
-    // dentro (escribiendo en WhatsApp, por ejemplo), esas teclas nunca le llegan al
-    // `window` de nuestra propia página. Los interceptamos aquí, en el propio guest,
-    // ANTES de que el sitio los reciba, y se los reenviamos al renderer para que decida
-    // qué hacer (sabe si estás en una pestaña de navegador o en una red, y cuál).
-    forwardShortcuts(webContents)
-    // No interceptamos la Notification API (ver preload/webview.ts), así que el clic en
-    // una notificación lo maneja el propio sitio — casi todos llaman a algo como
-    // `window.focus()` sobre su propia página al hacer clic. Cuando eso pasa en una red
-    // que ahora mismo NO se está mostrando, lo tomamos como "quiere ver esto" — traemos
-    // la ventana al frente y le pedimos al renderer que cambie a esa red (y de perfil,
-    // si hace falta). Es lo más parecido a un "responder desde la notificación" que se
-    // puede lograr sin automatizar el DOM de cada red.
-    webContents.on('focus', () => {
-      const meta = metaForSession(webContents.session)
-      if (!meta || isFreeBrowserInstance(meta.instanceId)) return
-      handleGuestFocus(meta.profileId, meta.instanceId)
-    })
-  })
-
-  // Si la interfaz se recarga (o se recupera de un cuelgue), lo que dependía de ella se
-  // suelta: los atajos en pausa y las vistas nativas, que si no quedaban flotando encima.
-  mainWindow.webContents.on('did-navigate', () => {
-    setShortcutsPaused(false)
-    if (mainWindow) nativeViews.destroyAllNativeViews(mainWindow)
-  })
-
-  // Mismo interceptor que arriba, para cuando el foco está en la propia app (la barra
-  // lateral, un modal...) y no dentro de ningún <webview>.
-  forwardShortcuts(mainWindow.webContents)
+  hookWindow(mainWindow, false)
 
   // Lanzada al iniciar sesión (--hidden) arranca solo en la bandeja, sin abrir la ventana.
   // Si el proceso de la interfaz se cae, se registra y se recarga en vez de dejar la
@@ -564,31 +618,79 @@ function createWindow(): void {
       mainWindow?.hide()
     }
   })
+  // Sin bandeja, cerrar la ventana principal cierra la app entera (y con ella las privadas).
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    if (!isQuitting) app.quit()
+  })
 
-  const notifyMaximizedState = (): void => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('window:maximized-changed', mainWindow.isMaximized())
-    }
+  const notifyMain = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('window:maximized-changed', mainWindow.isMaximized())
   }
-  // Windows y Linux (X11) entregan los botones atrás/adelante del ratón como "app-command".
-  mainWindow.on('app-command', (_e, command) => {
-    if (command === 'browser-backward') mainWindow?.webContents.send('shortcut:action', 'back')
-    if (command === 'browser-forward') mainWindow?.webContents.send('shortcut:action', 'forward')
-  })
-  mainWindow.on('maximize', notifyMaximizedState)
-  mainWindow.on('unmaximize', notifyMaximizedState)
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    // Enlaces externos (p.ej. "abrir en el navegador", oauth de terceros que se sale del flujo) → navegador del sistema.
-    const safe = safeHttpUrl(url, true)
-    if (safe) void shell.openExternal(safe)
-    return { action: 'deny' }
-  })
+  mainWindow.on('maximize', notifyMain)
+  mainWindow.on('unmaximize', notifyMain)
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+// Ventana privada: como una ventana de incógnito de cualquier navegador. Es la misma interfaz
+// con las mismas redes del perfil, pero sin ninguna sesión: todo vive en memoria y se borra
+// al cerrarla.
+function openPrivateWindow(profileId: string, url?: string): void {
+  const win = new BrowserWindow({
+    width: 1240,
+    height: 800,
+    minWidth: 900,
+    minHeight: 560,
+    show: false,
+    frame: false,
+    transparent: process.platform === 'linux',
+    roundedCorners: process.platform !== 'linux',
+    backgroundColor: process.platform === 'linux' ? '#00000000' : '#17171c',
+    title: 'Socialite',
+    icon: iconPath(),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webviewTag: true,
+      spellcheck: getSettings().spellcheck
+    }
+  })
+  const id = win.id
+  const info = { profileId, partitions: new Set<string>() }
+  privateWindows.set(id, info)
+  hookWindow(win, true)
+  win.on('ready-to-show', () => win.show())
+  const notify = (): void => {
+    if (!win.isDestroyed()) win.webContents.send('window:maximized-changed', win.isMaximized())
+  }
+  win.on('maximize', notify)
+  win.on('unmaximize', notify)
+  // Al cerrarla se vacía todo lo que abrió: cookies, almacenamiento, caché y conexiones.
+  win.on('closed', () => {
+    privateWindows.delete(id)
+    browserViewActive.delete(win.webContents.id)
+    for (const partition of info.partitions) {
+      const ses = partitionSessions.get(partition)
+      partitionSessions.delete(partition)
+      partitionMeta.delete(partition)
+      if (ses) void Promise.all([ses.clearStorageData(), ses.clearCache(), ses.closeAllConnections()]).catch(() => undefined)
+    }
+  })
+  const query: Record<string, string> = { private: profileId }
+  if (url) query.open = url
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    const u = new URL(process.env['ELECTRON_RENDERER_URL'])
+    for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v)
+    void win.loadURL(u.toString())
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'), { query })
   }
 }
 
@@ -716,10 +818,15 @@ function registerIpc(): void {
     mainWindow?.webContents.send('service:data-cleared', instanceId, homeUrl)
   })
 
-  ipcMain.handle('webview:register-partition', async (_e, profileId: string, instanceId: string) => {
+  ipcMain.handle('webview:register-partition', async (e, profileId: string, instanceId: string) => {
     await startupCleanupDone
-    configurePartition(partitionFor(profileId, instanceId), profileId, instanceId)
-    return partitionFor(profileId, instanceId)
+    const priv = privateWinOf(e.sender)
+    // En una ventana privada, siempre el perfil con el que se abrió.
+    const profile = priv ? priv.profileId : profileId
+    const partition = partitionFor(profile, instanceId, priv?.id)
+    configurePartition(partition, profile, instanceId, priv?.id)
+    priv?.partitions.add(partition)
+    return partition
   })
 
   ipcMain.handle('webview:get-preload-path', () => {
@@ -781,7 +888,9 @@ function registerIpc(): void {
   })
 
 
-  ipcMain.on('unread:update', (_e, instanceId: string, count: number) => {
+  ipcMain.on('unread:update', (e, instanceId: string, count: number) => {
+    // Lo que pasa en una ventana privada no cuenta en la insignia ni en la bandeja.
+    if (metaForSession(e.sender.session)?.privateWin !== undefined) return
     badge.setUnread(instanceId, count, mainWindow)
   })
 
@@ -790,13 +899,17 @@ function registerIpc(): void {
     if (safe) return shell.openExternal(safe)
   })
 
-  ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false)
-  ipcMain.on('window:minimize', () => mainWindow?.minimize())
-  ipcMain.on('window:toggle-maximize', () => {
-    if (!mainWindow) return
-    mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize()
+  ipcMain.handle('window:is-maximized', (e) => windowOf(e)?.isMaximized() ?? false)
+  ipcMain.on('window:minimize', (e) => windowOf(e)?.minimize())
+  ipcMain.on('window:toggle-maximize', (e) => {
+    const win = windowOf(e)
+    if (!win) return
+    win.isMaximized() ? win.unmaximize() : win.maximize()
   })
-  ipcMain.on('window:close', () => mainWindow?.close())
+  ipcMain.on('window:close', (e) => windowOf(e)?.close())
+  ipcMain.handle('window:open-private', (_e, profileId: unknown, url: unknown) => {
+    if (knownProfile(profileId)) openPrivateWindow(profileId, safeHttpUrl(url) ?? undefined)
+  })
   ipcMain.on('app:quit', () => { isQuitting = true; app.quit() })
 
   ipcMain.handle('app:export-config', async () => {
@@ -858,9 +971,9 @@ function registerIpc(): void {
   })
 
   // --- Navegador: marcadores, historial, sugerencias, pestañas guardadas y descargas ---
-  browserData.onBookmarksChanged(() => mainWindow?.webContents.send('browser:bookmarks-changed', browserData.listBookmarks()))
-  browserData.onShortcutsChanged(() => mainWindow?.webContents.send('browser:shortcuts-changed', browserData.listShortcuts()))
-  downloads.onDownloadsChanged((items) => mainWindow?.webContents.send('downloads:changed', items))
+  browserData.onBookmarksChanged(() => broadcast('browser:bookmarks-changed', browserData.listBookmarks()))
+  browserData.onShortcutsChanged(() => broadcast('browser:shortcuts-changed', browserData.listShortcuts()))
+  downloads.onDownloadsChanged((items) => broadcast('downloads:changed', items))
   const knownProfile = (id: unknown): id is string => typeof id === 'string' && store.get('profiles').some((p) => p.id === id)
   const text = (v: unknown, max = 2000): string => (typeof v === 'string' ? v.slice(0, max) : '')
 
@@ -961,15 +1074,22 @@ function registerIpc(): void {
   ipcMain.on('browser:visit-title', (_e, profileId: unknown, url: unknown, title: unknown) => {
     if (getSettings().saveHistory && knownProfile(profileId)) browserData.updateVisitTitle(profileId, text(url), text(title, 300))
   })
-  ipcMain.handle('browser:history', (_e, profileId: unknown, query: unknown, limit: unknown) =>
-    knownProfile(profileId) ? browserData.listHistory(profileId, text(query, 200), Math.min(Number(limit) || 300, 1000)) : []
+  ipcMain.handle('browser:history', (_e, profileId: unknown, query: unknown, limit: unknown, host: unknown) =>
+    knownProfile(profileId) ? browserData.listHistory(profileId, text(query, 200), Math.min(Number(limit) || 300, 1000), typeof host === 'string' && host ? host.slice(0, 255) : undefined) : []
   )
-  ipcMain.handle('browser:history-delete', (_e, ids: unknown) => {
-    if (Array.isArray(ids)) browserData.deleteHistory(ids.filter((x): x is string => typeof x === 'string'))
+  // Devuelven lo borrado: la interfaz lo cuenta y ofrece deshacer.
+  ipcMain.handle('browser:history-delete', (_e, ids: unknown) =>
+    Array.isArray(ids) ? browserData.deleteHistory(ids.filter((x): x is string => typeof x === 'string').slice(0, 5000)) : []
+  )
+  ipcMain.handle('browser:history-delete-host', (_e, profileId: unknown, host: unknown) =>
+    knownProfile(profileId) && typeof host === 'string' && host ? browserData.deleteHistoryHost(profileId, host.slice(0, 255)) : []
+  )
+  ipcMain.handle('browser:history-restore', (_e, profileId: unknown, entries: unknown) => {
+    if (knownProfile(profileId) && Array.isArray(entries)) browserData.restoreHistory(profileId, entries.slice(0, 5000))
   })
-  ipcMain.handle('browser:history-clear', (_e, profileId: unknown, since: unknown) => {
-    if (profileId === null || knownProfile(profileId)) browserData.clearHistory(profileId, Math.max(0, Number(since) || 0))
-  })
+  ipcMain.handle('browser:history-clear', (_e, profileId: unknown, since: unknown) =>
+    profileId === null || knownProfile(profileId) ? browserData.clearHistory(profileId, Math.max(0, Number(since) || 0)) : 0
+  )
   ipcMain.handle('browser:top-sites', (_e, profileId: unknown) => (knownProfile(profileId) ? browserData.topSites(profileId, 8) : []))
   ipcMain.handle('browser:suggest-local', (_e, profileId: unknown, query: unknown) =>
     knownProfile(profileId) ? browserData.suggestLocal(profileId, text(query, 200)) : []
@@ -980,8 +1100,8 @@ function registerIpc(): void {
   })
   ipcMain.handle('browser:session-get', () => browserData.getSession())
   ipcMain.on('browser:session-save', (_e, tabs: unknown) => browserData.saveSession(tabs))
-  ipcMain.on('browser:view-active', (_e, active: unknown) => {
-    browserViewActive = active === true
+  ipcMain.on('browser:view-active', (e, active: unknown) => {
+    browserViewActive.set(e.sender.id, active === true)
   })
   // Mientras se graba un atajo nuevo en Ajustes, las teclas llegan a la página.
   ipcMain.on('shortcut:pause', (_e, paused: unknown) => setShortcutsPaused(paused === true))
@@ -1109,6 +1229,18 @@ function registerIpc(): void {
     return entry
   })
 
+  ipcMain.handle('extensions:add-store', async (_e, input: unknown) => {
+    if (typeof input !== 'string' || input.length > 500) throw new Error(tr('err.extStoreId'))
+    const entry = await extensions.addExtensionFromStore(input)
+    await resyncAllExtensions()
+    return entry
+  })
+
+  ipcMain.handle('extensions:set-scope', async (_e, id: string, scope: ExtensionScope) => {
+    extensions.setExtensionScope(id, scope)
+    await resyncAllExtensions()
+  })
+
   ipcMain.handle('extensions:remove', async (_e, id: string) => {
     extensions.removeExtension(id)
     await resyncAllExtensions()
@@ -1200,7 +1332,7 @@ function startApp(): void {
       initCustomCss((id) => store.get('profiles').flatMap((p) => p.services).find((s) => s.instanceId === id)?.customCss ?? '')
       startBackups()
       migrateInlineCustomIcons()
-      onServiceIconsChanged(() => mainWindow?.webContents.send('icons:changed'))
+      onServiceIconsChanged(() => broadcast('icons:changed'))
       void syncServiceIcons()
       // Reintenta cada 15 min por si se añadió una red sin conexión.
       setInterval(() => void syncServiceIcons(), 15 * 60_000).unref()
