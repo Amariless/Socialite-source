@@ -12,7 +12,6 @@ export const CATALOG: CatalogService[] = [
   { id: 'slack', name: 'Slack', url: 'https://app.slack.com/client', domain: 'slack.com', category: 'Mensajería', color: '#4A154B', notifSupport: 'good' },
   { id: 'signal', name: 'Signal', url: 'https://web.signal.org', domain: 'web.signal.org', category: 'Mensajería', color: '#3A76F0', notifSupport: 'partial', notes: 'Requiere vincular con la app móvil.' },
   { id: 'teams', name: 'Microsoft Teams', url: 'https://teams.microsoft.com', domain: 'teams.microsoft.com', category: 'Mensajería', color: '#6264A7', notifSupport: 'good' },
-  { id: 'skype', name: 'Skype', url: 'https://web.skype.com', domain: 'web.skype.com', category: 'Mensajería', color: '#00AFF0', notifSupport: 'partial' },
   { id: 'whatsapp-business', name: 'WhatsApp Business', url: 'https://web.whatsapp.com', domain: 'web.whatsapp.com', category: 'Mensajería', color: '#25D366', notifSupport: 'good', notes: 'Usa la misma web app; vincula tu número Business.' },
 
   // Redes sociales
