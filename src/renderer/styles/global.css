@@ -3859,6 +3859,11 @@ html.private-window .titlebar {
   background: var(--bg-app);
   animation: welcome-in 0.18s ease-out;
 }
+/* Recibe el foco al abrirse (useFocusTrap); sin esto Chromium dibuja su contorno alrededor de todo.
+   Los botones y tarjetas conservan su foco visible. */
+.welcome:focus {
+  outline: none;
+}
 @keyframes welcome-in {
   from {
     opacity: 0;
