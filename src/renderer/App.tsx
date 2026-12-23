@@ -11,6 +11,7 @@ import ConfirmDialog from './components/ConfirmDialog'
 import UpdateNotice from './components/UpdateNotice'
 import BookmarksModal from './components/BookmarksModal'
 import ToastHost from './components/ToastHost'
+import Welcome from './components/Welcome'
 import { navigateHistory } from './lib/webview'
 import { useLang, useT } from './lib/i18n'
 import { isPrivateWindow } from './lib/privateWindow'
@@ -21,6 +22,7 @@ export default function App(): JSX.Element {
   const init = useStore((s) => s.init)
   const loaded = useStore((s) => s.loaded)
   const theme = useStore((s) => s.state.settings.theme)
+  const welcomeDone = useStore((s) => s.state.settings.welcomeDone)
   const addServiceOpen = useStore((s) => s.addServiceOpen)
   const openAddService = useStore((s) => s.openAddService)
   const settingsOpen = useStore((s) => s.settingsOpen)
@@ -152,6 +154,7 @@ export default function App(): JSX.Element {
         <ConfirmDialog />
         <ToastHost />
       </div>
+      {!welcomeDone && !isPrivateWindow && <Welcome />}
     </div>
   )
 }

@@ -48,6 +48,8 @@ function migrate(): void {
   }
 
   const settings = store.get('settings')
+  // Una configuración guardada antes de existir la bienvenida es de alguien que ya usa la app.
+  if (settings.welcomeDone === undefined) store.set('settings.welcomeDone', true)
   if (settings.sidebarWidth === undefined) {
     store.set('settings.sidebarWidth', DEFAULT_SETTINGS.sidebarWidth)
   }

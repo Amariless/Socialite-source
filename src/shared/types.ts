@@ -142,6 +142,9 @@ export interface AppSettings {
   newTabBg: string
   newTabClock: boolean
   newTabFrequent: boolean
+  // La bienvenida del primer arranque ya se hizo (o se saltó). Quien ya usaba Socialite
+  // antes de que existiera no la ve: ver migrate() en main/store.ts.
+  welcomeDone: boolean
 }
 
 // Un navegador Chromium real detectado en el sistema (Brave, Chrome, Edge...), para
@@ -233,7 +236,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadFolder: '',
   newTabBg: 'default',
   newTabClock: true,
-  newTabFrequent: true
+  newTabFrequent: true,
+  welcomeDone: false
 }
 
 // instanceId sintético que comparten todas las pestañas de navegador libres de un
