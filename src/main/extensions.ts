@@ -141,6 +141,22 @@ async function resolveIcon(dir: string, manifest: Record<string, any>): Promise<
   return undefined
 }
 
+// Un zip de extensión no puede escribir fuera de su carpeta ni ser desproporcionado:
+// rutas con "..", absolutas o con letra de unidad, demasiadas entradas o demasiado grande.
+const MAX_ZIP_ENTRIES = 20_000
+const MAX_ZIP_BYTES = 300 * 1024 * 1024
+export function assertSafeZip(zip: AdmZip): void {
+  const entries = zip.getEntries()
+  if (entries.length > MAX_ZIP_ENTRIES) throw new Error(tr('err.extBadId'))
+  let total = 0
+  for (const e of entries) {
+    const name = e.entryName.replace(/\\/g, '/')
+    if (name.startsWith('/') || /^[a-zA-Z]:/.test(name) || name.split('/').includes('..')) throw new Error(tr('err.extBadId'))
+    total += e.header.size
+  }
+  if (total > MAX_ZIP_BYTES) throw new Error(tr('err.extBadId'))
+}
+
 // --- Firefox (.xpi = zip) --------------------------------------------------
 
 function readZipManifest(zip: AdmZip): Record<string, any> | null {
@@ -253,6 +269,7 @@ async function extractXpi(xpiPath: string, rawExtId: string): Promise<string> {
   await fs.rm(destDir, { recursive: true, force: true })
   await fs.mkdir(destDir, { recursive: true })
   const zip = new AdmZip(xpiPath)
+  assertSafeZip(zip)
   zip.extractAllTo(destDir, true)
   return destDir
 }
@@ -347,6 +364,7 @@ export async function addExtensionFromStore(input: string): Promise<InstalledExt
   if (buf.length === 0) throw new Error(tr('err.extStoreNone'))
   if (buf.length > MAX_CRX_BYTES) throw new Error(tr('err.extStoreDownload'))
   const zip = new AdmZip(crxToZip(buf))
+  assertSafeZip(zip)
   const manifest = readZipManifest(zip)
   if (!manifest) throw new Error(tr('err.xpiNoManifest'))
   const root = path.resolve(importedExtensionsDir())

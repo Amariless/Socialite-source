@@ -463,6 +463,7 @@ function hookWindow(win: BrowserWindow, isPrivate: boolean): void {
     // El preload se comporta distinto en una pestaña de navegador que en una red.
     const meta = partitionMeta.get(params.partition ?? '')
     webPreferences.additionalArguments = meta && isFreeBrowserInstance(meta.instanceId) ? [BROWSER_TAB_ARG] : []
+    webPreferences.sandbox = true
     webPreferences.nodeIntegration = false
     webPreferences.nodeIntegrationInSubFrames = false
     webPreferences.contextIsolation = true
@@ -594,7 +595,7 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: true,
       spellcheck: getSettings().spellcheck
     }
@@ -671,7 +672,7 @@ function openPrivateWindow(profileId: string, url?: string): void {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: true,
       spellcheck: getSettings().spellcheck
     }
@@ -708,7 +709,42 @@ function openPrivateWindow(profileId: string, url?: string): void {
   }
 }
 
+// Los canales de IPC solo los puede llamar la interfaz propia (la página local de la ventana,
+// en su marco principal). Una página web que acabara dentro de una ventana o de un webview no
+// debe poder tocar ajustes, archivos ni sesiones. Los canales "nativeview:" los envía el preload
+// de las vistas nativas (Gmail/Outlook) y llevan su propia comprobación.
+function isTrustedUiSender(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const frame = e.senderFrame
+  if (!frame || frame.parent !== null) return false
+  const dev = process.env['ELECTRON_RENDERER_URL']
+  const url = frame.url
+  if (!(url.startsWith('file://') || (is.dev && !!dev && url.startsWith(dev)))) return false
+  return BrowserWindow.fromWebContents(e.sender) !== null
+}
+
+function guardIpc(): void {
+  const handle = ipcMain.handle.bind(ipcMain)
+  const on = ipcMain.on.bind(ipcMain)
+  ipcMain.handle = ((channel: string, listener: Parameters<typeof ipcMain.handle>[1]) =>
+    handle(channel, (e, ...args) => {
+      if (!isTrustedUiSender(e)) {
+        logError('ipc', `canal ${channel} rechazado: remitente no confiable`)
+        throw new Error('Remitente no permitido')
+      }
+      return listener(e, ...args)
+    })) as typeof ipcMain.handle
+  ipcMain.on = ((channel: string, listener: Parameters<typeof ipcMain.on>[1]) =>
+    on(channel, (e, ...args) => {
+      if (!channel.startsWith('nativeview:') && !isTrustedUiSender(e)) {
+        logError('ipc', `canal ${channel} rechazado: remitente no confiable`)
+        return
+      }
+      listener(e, ...args)
+    })) as typeof ipcMain.on
+}
+
 function registerIpc(): void {
+  guardIpc()
   ipcMain.handle('app:get-state', () => store.store as AppState)
 
   ipcMain.handle('app:update-settings', (_e, rawPatch: Partial<AppState['settings']>) => {

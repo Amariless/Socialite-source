@@ -31,7 +31,7 @@ export function createNativeView(win: BrowserWindow, profileId: string, instance
   const view = new WebContentsView({
     webPreferences: {
       partition,
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       preload: preloadPath(),

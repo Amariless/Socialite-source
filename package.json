@@ -1,7 +1,7 @@
 {
   "name": "socialite",
   "version": "1.5.0",
-  "description": "Socialite — todas tus redes sociales, en una sola app nativa, organizadas por perfiles.",
+  "description": "Todas tus redes sociales en una sola app, organizadas por perfiles.",
   "desktopName": "socialite.desktop",
   "main": "./out/main/index.js",
   "author": "Amariles <179225926+Amariless@users.noreply.github.com>",
@@ -75,7 +75,8 @@
         "--ozone-platform=x11"
       ],
       "icon": "build/icon.png",
-      "artifactName": "Socialite-${version}-linux-${arch}.${ext}"
+      "artifactName": "Socialite-${version}-linux-${arch}.${ext}",
+      "synopsis": "Redes sociales y correo en una sola app"
     },
     "win": {
       "target": [
@@ -96,9 +97,52 @@
         "repo": "Socialite",
         "releaseType": "release"
       }
-    ]
+    ],
+    "afterPack": "./build/after-pack.cjs",
+    "deb": {
+      "depends": [
+        "libgtk-3-0 | libgtk-3-0t64",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0 | libatspi2.0-0t64",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2 | libasound2t64",
+        "libgbm1",
+        "libcups2 | libcups2t64",
+        "libdrm2",
+        "libxkbcommon0"
+      ],
+      "recommends": [
+        "libayatana-appindicator3-1 | libappindicator3-1"
+      ],
+      "afterInstall": "build/after-install.sh"
+    },
+    "pacman": {
+      "depends": [
+        "gtk3",
+        "nss",
+        "alsa-lib",
+        "libcups",
+        "libdrm",
+        "mesa",
+        "libxkbcommon",
+        "libxss",
+        "libxtst",
+        "libnotify",
+        "xdg-utils",
+        "at-spi2-core",
+        "libsecret",
+        "util-linux-libs"
+      ],
+      "afterInstall": "build/after-install.sh"
+    }
   },
   "allowScripts": {
     "esbuild@0.21.5": true
-  }
+  },
+  "license": "MIT"
 }

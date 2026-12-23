@@ -15,6 +15,7 @@ import Welcome from './components/Welcome'
 import { navigateHistory } from './lib/webview'
 import { useLang, useT } from './lib/i18n'
 import { isPrivateWindow } from './lib/privateWindow'
+import { isHexColor, readableOn } from '../shared/browser'
 
 export default function App(): JSX.Element {
   const t = useT()
@@ -107,6 +108,14 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (activeProfile) {
       document.documentElement.style.setProperty('--profile-accent', activeProfile.color)
+      // El acento se oscurece un 18 % (ver --accent): el texto de los botones sobre él es blanco
+      // o negro según el contraste, para que un perfil amarillo o verde no deje letras ilegibles.
+      if (isHexColor(activeProfile.color)) {
+        const n = parseInt(activeProfile.color.slice(1), 16)
+        const dark = (v: number): string => Math.round(v * 0.82).toString(16).padStart(2, '0')
+        const accent = `#${dark((n >> 16) & 255)}${dark((n >> 8) & 255)}${dark(n & 255)}`
+        document.documentElement.style.setProperty('--accent-contrast', readableOn(accent))
+      }
     }
   }, [activeProfile?.color])
 

@@ -136,7 +136,9 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
   }, [partition, crashed])
 
   return (
-    <div style={{ position: 'absolute', inset: 0, display: visible ? 'block' : 'none' }}>
+    // Una web sin color de fondo propio se ve sobre blanco, como en cualquier navegador (si no,
+    // su texto negro caería sobre el fondo oscuro de la interfaz).
+    <div style={{ position: 'absolute', inset: 0, display: visible ? 'block' : 'none', background: loading ? undefined : '#fff' }}>
       {partition && !crashed && (
         <webview
           ref={webviewRef}
