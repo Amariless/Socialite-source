@@ -27,6 +27,7 @@ export default function Welcome(): JSX.Element {
   const catalog = useStore((s) => s.catalog)
   const theme = useStore((s) => s.state.settings.theme)
   const settings = useStore((s) => s.state.settings)
+  const langSetting = settings.language
 
   const shownName = profile ? profileLabel(profile, t) : ''
   const [step, setStep] = useState(0)
@@ -55,7 +56,7 @@ export default function Welcome(): JSX.Element {
   const common = iconValues.slice(0, COMMON_ICONS)
   const shownIcons = allIcons ? iconValues : iconValues.includes(icon) && !common.includes(icon) ? [...common.slice(0, -1), icon] : common
 
-  function setLanguage(code: Lang): void {
+  function setLanguage(code: Lang | 'auto'): void {
     void window.socialite.updateSettings({ language: code })
   }
   function setTheme(value: (typeof THEMES)[number]): void {
@@ -143,10 +144,14 @@ export default function Welcome(): JSX.Element {
               <h1 id="welcome-title">{t('welcome.hello')}</h1>
               <div className="welcome-label">{t('welcome.language')}</div>
               <div className="welcome-langs" role="group" aria-label={t('welcome.language')}>
+                <button className="welcome-card welcome-card-auto" aria-pressed={langSetting === 'auto'} onClick={() => setLanguage('auto')}>
+                  {t('welcome.auto', { lang: LANGUAGES.find((l) => l.code === lang)?.label ?? lang })}
+                  {langSetting === 'auto' && <Check size={15} />}
+                </button>
                 {LANGUAGES.map((l) => (
-                  <button key={l.code} className="welcome-card" aria-pressed={lang === l.code} onClick={() => setLanguage(l.code)} lang={l.code}>
+                  <button key={l.code} className="welcome-card" aria-pressed={langSetting === l.code} onClick={() => setLanguage(l.code)} lang={l.code}>
                     {l.label}
-                    {lang === l.code && <Check size={15} />}
+                    {langSetting === l.code && <Check size={15} />}
                   </button>
                 ))}
               </div>

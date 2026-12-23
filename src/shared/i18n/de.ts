@@ -628,5 +628,6 @@ export const de: Dict = {
   'welcome.later': "Alles lässt sich später in den Einstellungen ändern.",
   'welcome.preview': "Vorschau",
   'welcome.noApps': "Hier erscheinen deine Netzwerke",
-  'welcome.stepOf': "Schritt {n} von {total}"
+  'welcome.stepOf': "Schritt {n} von {total}",
+  'welcome.auto': "Automatisch ({lang})"
 }

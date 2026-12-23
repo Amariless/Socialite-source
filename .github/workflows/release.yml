@@ -1,29 +1,41 @@
-name: Release
+name: Build installers
 
-# Al subir una etiqueta v* (p.ej. v0.2.1) compila Socialite para Linux y Windows y
-# publica los instaladores en el repo público Amariless/Socialite, desde donde
-# la app se actualiza sola. La versión de la etiqueta debe coincidir con "version" de
+# Al subir una etiqueta v* (o a mano desde Actions) compila Socialite para Linux y Windows y
+# deja los instaladores como artefactos del propio flujo. No publica nada ni necesita
+# tokens de otros repositorios: los archivos se descargan de la pestaña Actions y se
+# suben a la release a mano. La versión de la etiqueta debe coincidir con "version" de
 # package.json (electron-updater compara contra esa).
-#
-# Requiere un secret RELEASES_TOKEN: un token (fine-grained PAT) con permiso de
-# "Contents: read & write" sobre Amariless/Socialite. El GITHUB_TOKEN normal no
-# puede escribir en otro repositorio.
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  release:
+  build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            script: release:linux
+          - os: ubuntu-22.04
+            script: dist:linux
+            artifact: socialite-linux
+            files: |
+              release/*.AppImage
+              release/*.deb
+              release/*.rpm
+              release/*.pacman
+              release/latest-linux.yml
           - os: windows-latest
-            script: release:win
+            script: dist:win
+            artifact: socialite-windows
+            files: |
+              release/*.exe
+              release/*.blockmap
+              release/latest.yml
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,12 +44,16 @@ jobs:
           node-version: 20
           cache: npm
       - name: Dependencias de empaquetado (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        if: startsWith(matrix.os, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y libarchive-tools rpm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run ${{ matrix.script }}
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error

@@ -648,5 +648,6 @@ export const en = {
   'welcome.later': "You can change all of this in Settings.",
   'welcome.preview': "Preview",
   'welcome.noApps': "Your apps will appear here",
-  'welcome.stepOf': "Step {n} of {total}"
+  'welcome.stepOf': "Step {n} of {total}",
+  'welcome.auto': "Automatic ({lang})"
 } as const

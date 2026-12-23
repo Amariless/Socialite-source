@@ -1,6 +1,6 @@
 {
   "name": "socialite",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Todas tus redes sociales en una sola app, organizadas por perfiles.",
   "desktopName": "socialite.desktop",
   "main": "./out/main/index.js",
@@ -68,7 +68,8 @@
       "target": [
         "AppImage",
         "pacman",
-        "deb"
+        "deb",
+        "rpm"
       ],
       "category": "Network",
       "executableArgs": [
@@ -139,6 +140,24 @@
         "util-linux-libs"
       ],
       "afterInstall": "build/after-install.sh"
+    },
+    "rpm": {
+      "afterInstall": "build/after-install.sh",
+      "depends": [
+        "xdg-utils",
+        "libgtk-3.so.0()(64bit)",
+        "libnss3.so()(64bit)",
+        "libasound.so.2()(64bit)",
+        "libgbm.so.1()(64bit)",
+        "libcups.so.2()(64bit)",
+        "libdrm.so.2()(64bit)",
+        "libxkbcommon.so.0()(64bit)",
+        "libnotify.so.4()(64bit)",
+        "libXss.so.1()(64bit)",
+        "libXtst.so.6()(64bit)",
+        "libatspi.so.0()(64bit)",
+        "libsecret-1.so.0()(64bit)"
+      ]
     }
   },
   "allowScripts": {

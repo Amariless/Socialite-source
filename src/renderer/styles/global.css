@@ -4223,3 +4223,6 @@ html.private-window .titlebar {
     animation: none;
   }
 }
+.welcome-card-auto {
+  grid-column: 1 / -1;
+}

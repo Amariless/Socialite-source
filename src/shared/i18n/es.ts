@@ -628,5 +628,6 @@ export const es: Dict = {
   'welcome.later': "Todo se puede cambiar luego en Ajustes.",
   'welcome.preview': "Vista previa",
   'welcome.noApps': "Aquí aparecerán tus redes",
-  'welcome.stepOf': "Paso {n} de {total}"
+  'welcome.stepOf': "Paso {n} de {total}",
+  'welcome.auto': "Automático ({lang})"
 }
