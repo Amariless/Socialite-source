@@ -186,6 +186,8 @@ export interface AppState {
   // Cámara y micrófono en las pestañas del navegador: decisión recordada por origen.
   sitePermissions?: Record<string, 'allow' | 'deny'>
   version: number
+  // Redes quitadas (`perfil__red`): solo sus carpetas de sesión se pueden borrar al arrancar.
+  removedPartitions?: string[]
 }
 
 export interface DetectedExtension {

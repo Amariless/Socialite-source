@@ -640,5 +640,8 @@ export const de: Dict = {
   'set.perm.allowed': "Erlaubt",
   'set.perm.denied': "Blockiert",
   'set.perm.remove': "{site} entfernen",
-  'set.theme.colors': "Systemfarben"
+  'set.theme.colors': "Systemfarben",
+  'config.damaged': 'Die Einstellungsdatei war beschädigt',
+  'config.restored': 'Die Sicherung vom {date} wurde wiederhergestellt. Deine Sitzungen sind noch da. Die beschädigte Datei liegt hier:',
+  'config.reset': 'Es gab keine Sicherung, daher startete die App mit den Standardeinstellungen. Deine Sitzungsdaten wurden nicht gelöscht. Die beschädigte Datei liegt hier:'
 }

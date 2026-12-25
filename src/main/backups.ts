@@ -1,8 +1,9 @@
 import { app, shell } from 'electron'
 import { join } from 'path'
-import { mkdir, readdir, rm, writeFile } from 'fs/promises'
+import { mkdir, readdir, rm } from 'fs/promises'
 import store from './store'
 import { getSettings } from './settings'
+import { writeAtomic } from './atomicWrite'
 import { BACKUPS_KEPT, backupDue, backupFileName, backupsToDelete } from './backupPlan'
 
 // Copia diaria de la configuración (perfiles, redes y ajustes, el mismo archivo que
@@ -19,7 +20,8 @@ async function runBackup(): Promise<void> {
   const names = await readdir(dir)
   const now = new Date()
   if (backupDue(names, now)) {
-    await writeFile(join(dir, backupFileName(now)), JSON.stringify(store.store, null, 2), { encoding: 'utf-8', mode: 0o600 })
+    // Una copia a medias (disco lleno) contaba como la del día y no se volvía a intentar.
+    await writeAtomic(join(dir, backupFileName(now)), JSON.stringify(store.store, null, 2), 0o600)
     names.push(backupFileName(now))
   }
   for (const old of backupsToDelete(names, BACKUPS_KEPT)) await rm(join(dir, old), { force: true })

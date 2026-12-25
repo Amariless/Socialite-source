@@ -5,7 +5,7 @@ import { pathToFileURL } from 'url'
 import { readFileSync, writeFileSync } from 'fs'
 import { rm } from 'fs/promises'
 import { is } from './is'
-import store, { ensureActiveProfile } from './store'
+import store, { configRecovery, ensureActiveProfile } from './store'
 import { isTrackerUrl } from './trackerBlocklist'
 import { CATALOG, getCatalogEntry, registerCustomCatalog } from '../shared/catalog'
 import type { AppState, Profile, ServiceInstance, DetectedExtension, CatalogService, ExtensionScope } from '../shared/types'
@@ -174,6 +174,7 @@ function purgeInstance(profileId: string, instanceId: string): void {
   badge.removeInstance(instanceId)
   badge.setUnread(instanceId, 0, mainWindow)
   const partition = partitionFor(profileId, instanceId)
+  store.set('removedPartitions', [...(store.get('removedPartitions') ?? []), `${profileId}__${instanceId}`].slice(-500))
   partitionSessions.delete(partition)
   partitionMeta.delete(partition)
   extensions.forgetSession(partition)
@@ -1429,7 +1430,7 @@ function startApp(): void {
       // redes esperan a que acabe (máx. 8 s) antes de abrir su sesión.
       let cleanupRunning = true
       startupCleanupDone = Promise.race([
-        startupCleanup(getSettings().cacheLimitMB, store.get('profiles'), BROWSER_TAB_INSTANCE_ID, () => cleanupRunning).catch((err) =>
+        startupCleanup(getSettings().cacheLimitMB, store.get('profiles'), BROWSER_TAB_INSTANCE_ID, () => cleanupRunning, store.get('removedPartitions') ?? []).catch((err) =>
           console.warn('[Socialite] limpieza de caché:', err)
         ),
         new Promise((resolve) => setTimeout(resolve, 8000))
@@ -1453,6 +1454,18 @@ function startApp(): void {
       // Reintenta cada 15 min por si se añadió una red sin conexión.
       setInterval(() => void syncServiceIcons(), 15 * 60_000).unref()
       updater.startAutoUpdateChecks()
+      if (configRecovery) {
+        logError('config', `archivo dañado apartado en ${configRecovery.kept}; copia usada: ${configRecovery.restored ?? 'ninguna'}`)
+        const options: Electron.MessageBoxOptions = {
+          type: 'warning',
+          title: 'Socialite',
+          message: tr('config.damaged'),
+          detail: `${configRecovery.restored ? tr('config.restored', { date: configRecovery.restored.slice(17, 27) }) : tr('config.reset')}\n\n${configRecovery.kept}`
+        }
+        // Sobre la ventana cuando aparezca (suelto quedaba detrás); en la bandeja, suelto.
+        if (process.argv.includes(HIDDEN_ARG)) void dialog.showMessageBox(options)
+        else mainWindow?.once('show', () => mainWindow && void dialog.showMessageBox(mainWindow, options))
+      }
 
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow()

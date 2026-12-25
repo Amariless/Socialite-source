@@ -660,5 +660,8 @@ export const en = {
   'set.perm.allowed': "Allowed",
   'set.perm.denied': "Blocked",
   'set.perm.remove': "Remove {site}",
-  'set.theme.colors': "System colors"
+  'set.theme.colors': "System colors",
+  'config.damaged': 'The settings file was damaged',
+  'config.restored': 'The backup from {date} was restored. Your sessions are still there. The damaged file was kept here:',
+  'config.reset': 'There was no backup to restore, so the app started with default settings. Your session data has not been deleted. The damaged file was kept here:'
 } as const

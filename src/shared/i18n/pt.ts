@@ -640,5 +640,8 @@ export const pt: Dict = {
   'set.perm.allowed': "Permitido",
   'set.perm.denied': "Bloqueado",
   'set.perm.remove': "Remover {site}",
-  'set.theme.colors': "Cores do sistema"
+  'set.theme.colors': "Cores do sistema",
+  'config.damaged': 'O arquivo de configurações estava danificado',
+  'config.restored': 'A cópia de {date} foi restaurada. Suas sessões continuam lá. O arquivo danificado ficou guardado aqui:',
+  'config.reset': 'Não havia cópia para restaurar e o app começou com as configurações padrão. Os dados das suas sessões não foram apagados. O arquivo danificado ficou guardado aqui:'
 }

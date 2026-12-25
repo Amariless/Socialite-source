@@ -1,7 +1,9 @@
 import Store from 'electron-store'
+import { app } from 'electron'
 import { nanoid } from 'nanoid'
 import type { AppState, Profile } from '../shared/types'
 import { DEFAULT_SETTINGS } from '../shared/types'
+import { recoverDamagedConfig } from './configRecovery'
 
 function defaultProfiles(): Profile[] {
   const personal: Profile = {
@@ -14,6 +16,9 @@ function defaultProfiles(): Profile[] {
   }
   return [personal]
 }
+
+// Antes de abrirlo: con el archivo dañado, electron-store lanza y la app no llegaba a arrancar.
+export const configRecovery = recoverDamagedConfig(app.getPath('userData'), 'socialite-config')
 
 const store = new Store<AppState>({
   name: 'socialite-config',

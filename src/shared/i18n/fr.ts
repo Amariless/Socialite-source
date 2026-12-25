@@ -640,5 +640,8 @@ export const fr: Dict = {
   'set.perm.allowed': "Autorisé",
   'set.perm.denied': "Bloqué",
   'set.perm.remove': "Retirer {site}",
-  'set.theme.colors': "Couleurs du système"
+  'set.theme.colors': "Couleurs du système",
+  'config.damaged': 'Le fichier de réglages était endommagé',
+  'config.restored': 'La sauvegarde du {date} a été restaurée. Vos sessions sont toujours là. Le fichier endommagé est conservé ici :',
+  'config.reset': 'Aucune sauvegarde à restaurer : l’application a démarré avec les réglages par défaut. Les données de vos sessions n’ont pas été supprimées. Le fichier endommagé est conservé ici :'
 }

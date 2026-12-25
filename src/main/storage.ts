@@ -3,7 +3,7 @@ import type { Session } from 'electron'
 import { readdir, rm, stat } from 'fs/promises'
 import { join } from 'path'
 import type { StorageUsage } from '../shared/types'
-import { expectedDirNames, isOrphanDirName } from './partitionNames'
+import { expectedDirNames, isDeletableDirName, removedDirNames } from './partitionNames'
 
 // Lo que Chromium guarda por cada sesión (cada red de cada perfil es una "partición"). Todo
 // esto se regenera solo; lo que mantiene el inicio de sesión (Cookies, Local Storage,
@@ -122,24 +122,26 @@ export interface StartupCleanupResult {
 
 // Al arrancar, antes de abrir ninguna sesión (ninguna carpeta está en uso):
 //  - la caché de cada red que pase del límite se borra entera (las sesiones no se tocan);
-//  - las particiones que ya no pertenecen a ningún perfil (restos de redes o perfiles
-//    borrados) se eliminan. Solo se borra una carpeta de nombre inequívoco que no
-//    corresponda a ninguna red actual, y nunca si no hay perfiles que lo respalden.
+//  - las particiones de las redes o perfiles que se quitaron (`removed`) se eliminan.
+//    Solo se borra una carpeta apuntada ahí, de nombre inequívoco y que no corresponda a
+//    ninguna red actual: que una sesión no salga en la configuración no basta.
 export async function startupCleanup(
   limitMB: number,
   profiles: { id: string; services: { instanceId: string }[] }[],
   browserInstanceId: string,
-  shouldContinue: () => boolean
+  shouldContinue: () => boolean,
+  removed: string[] = []
 ): Promise<StartupCleanupResult> {
   const result: StartupCleanupResult = { trimmed: 0, orphans: 0 }
   const root = partitionsRoot()
   const expected = expectedDirNames(profiles, browserInstanceId)
   const limit = limitMB * 1024 * 1024
+  const gone = removedDirNames(removed)
 
   for (const name of await listDirs(root)) {
     if (!shouldContinue()) break
     const dir = join(root, name)
-    if (profiles.length > 0 && isOrphanDirName(name, expected)) {
+    if (isDeletableDirName(name, expected, gone)) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined)
       result.orphans++
       continue

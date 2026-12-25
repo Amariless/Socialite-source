@@ -112,32 +112,51 @@ function load(): Data {
     } else data = empty
   } catch (err) {
     logError('browser-data', err instanceof Error ? err.message : String(err))
+    // Dañado: se aparta antes de que el próximo guardado lo pise con uno vacío.
+    if (err instanceof SyntaxError || err instanceof TypeError) {
+      try {
+        renameSync(filePath(), filePath().replace(/\.json$/, `.damaged-${Date.now()}.json`))
+      } catch (e) {
+        logError('browser-data', e instanceof Error ? e.message : String(e))
+      }
+    }
     data = empty
   }
   historyIndex = new Map(data.history.map((h) => [key(h.profileId, h.url), h]))
   return data
 }
 
+// Cambios hechos y cambios ya en disco: al salir se escribe también lo que estaba a medio guardar.
+let version = 0
+let savedVersion = 0
+
 function scheduleSave(delay = 1500): void {
+  version++
   if (saveTimer) return
   saveTimer = setTimeout(() => {
     saveTimer = null
+    const writing = version
     const tmp = `${filePath()}.tmp`
     writeFile(tmp, JSON.stringify(load()), 'utf8')
-      .then(() => rename(tmp, filePath()))
+      .then(async () => {
+        if (savedVersion >= writing) return // ya se escribió algo igual o más nuevo
+        await rename(tmp, filePath())
+        savedVersion = Math.max(savedVersion, writing)
+      })
       .catch((err) => logError('browser-data', err instanceof Error ? err.message : String(err)))
   }, delay)
 }
 
 // Al salir se escribe lo pendiente de forma síncrona.
 export function flushBrowserData(): void {
-  if (!data || !saveTimer) return
-  clearTimeout(saveTimer)
+  if (saveTimer) clearTimeout(saveTimer)
   saveTimer = null
+  if (!data || savedVersion === version) return
   try {
-    const tmp = `${filePath()}.tmp`
+    const tmp = `${filePath()}.flush.tmp`
     writeFileSync(tmp, JSON.stringify(data), 'utf8')
     renameSync(tmp, filePath())
+    savedVersion = version
   } catch (err) {
     logError('browser-data', err instanceof Error ? err.message : String(err))
   }

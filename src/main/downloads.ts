@@ -41,7 +41,9 @@ function uniquePath(dir: string, rawName: string): string {
   const ext = extname(name)
   const stem = ext ? name.slice(0, -ext.length) : name
   let candidate = join(dir, name)
-  for (let i = 1; existsSync(candidate) && i < 1000; i++) candidate = join(dir, `${stem} (${i})${ext}`)
+  // Las que están bajando aún no existen en disco (Chromium usa un temporal): también cuentan.
+  const taken = (path: string): boolean => existsSync(path) || records.some((r) => r.state === 'progressing' && r.path === path)
+  for (let i = 1; taken(candidate) && i < 1000; i++) candidate = join(dir, `${stem} (${i})${ext}`)
   return candidate
 }
 
