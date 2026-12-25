@@ -710,10 +710,11 @@ function createWindow(): void {
 // con las mismas redes del perfil, pero sin ninguna sesión: todo vive en memoria y se borra
 // al cerrarla.
 function openPrivateWindow(profileId: string, url?: string): void {
+  const bounds = sizedForScreen(1240, 800)
   const win = new BrowserWindow({
-    ...sizedForScreen(1240, 800),
-    minWidth: 900,
-    minHeight: 560,
+    ...bounds,
+    minWidth: Math.min(900, bounds.width),
+    minHeight: Math.min(560, bounds.height),
     show: false,
     frame: false,
     transparent: transparentWindow(),
