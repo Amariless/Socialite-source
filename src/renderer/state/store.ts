@@ -586,13 +586,16 @@ async function restoreBrowserSession(): Promise<void> {
   useStore.setState({ browserTabs: tabs, activeBrowserTabId: profileTabs(tabs, current)[0]?.id ?? null })
 }
 
-function startSessionSaver(): void {
+export function startSessionSaver(): void {
   let timer: ReturnType<typeof setTimeout> | null = null
   let last = ''
-  useStore.subscribe((s) => {
-    if (timer) clearTimeout(timer)
+  // Como mucho cada 800 ms, sin reiniciar la espera: con cambios continuos (una descarga
+  // avanzando) reiniciarla hacía que las pestañas no se guardaran nunca.
+  useStore.subscribe(() => {
+    if (timer) return
     timer = setTimeout(() => {
-      const tabs = s.browserTabs
+      timer = null
+      const tabs = useStore.getState().browserTabs
         .filter((t) => !t.private && !t.closing && /^https?:\/\//i.test(t.url))
         .map((t) => ({ profileId: t.profileId, url: t.url, title: t.title, pinned: !!t.pinned, favicon: t.favicon }))
       const json = JSON.stringify(tabs)

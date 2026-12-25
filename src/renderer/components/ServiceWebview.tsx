@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { RotateCw, AlertTriangle } from 'lucide-react'
 import type { CatalogService, ServiceInstance } from '../../shared/types'
 import { ALLOW_POPUPS, navigateHistory } from '../lib/webview'
+import { retryDelayMs } from '../../shared/browser'
 import { useStore } from '../state/store'
 import { useT, tr } from '../lib/i18n'
 
@@ -25,6 +26,10 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
   // aplicación entera (Electron 33). Se quita y, al volver a intentarlo, nace otro.
   const [crashed, setCrashed] = useState(false)
   const crashCount = useRef(0)
+  const retryTimer = useRef<number>()
+  const retryCount = useRef(0)
+  // Código del último fallo de conexión pendiente de reintento (0: ninguno).
+  const retryCode = useRef(0)
   const gaveUp = crashed && crashCount.current >= 3
 
   function revive(): void {
@@ -72,8 +77,20 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
     const el = webviewRef.current
     if (!el) return
 
+    function retry(): void {
+      window.clearTimeout(retryTimer.current)
+      retryCode.current = 0
+      setFailed(null)
+      setLoading(true)
+      el?.reload()
+    }
+    // Al volver la conexión no hace falta esperar al siguiente intento.
+    function onOnline(): void {
+      if (retryCode.current) retry()
+    }
     function onDidStopLoading(): void {
       setLoading(false)
+      if (!retryCode.current) retryCount.current = 0
     }
     function onDidFailLoad(e: Electron.DidFailLoadEvent): void {
       if (e.errorCode === -3) return // ERR_ABORTED, normal en navegaciones canceladas
@@ -81,6 +98,13 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
       if (!e.isMainFrame) return
       setFailed(e.errorDescription || tr('service.loadFailed'))
       setLoading(false)
+      // Sin esto, una red que se cargó sin conexión se quedaba muda hasta pulsar «Reintentar».
+      const delay = retryDelayMs(e.errorCode, retryCount.current)
+      if (delay === null) return
+      retryCount.current += 1
+      retryCode.current = e.errorCode
+      window.clearTimeout(retryTimer.current)
+      retryTimer.current = window.setTimeout(retry, delay)
     }
     function onRenderProcessGone(e: Event): void {
       const reason = (e as unknown as { reason?: string }).reason
@@ -91,7 +115,11 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
     // La pantalla de carga solo tapa la red la primera vez (o al reintentar): volver a
     // taparla con cada carga interna la hacía parpadear mientras la usabas.
     function onDidStartNavigation(e: Electron.DidStartNavigationEvent): void {
-      if (e.isMainFrame && !e.isInPlace) setFailed(null)
+      if (e.isMainFrame && !e.isInPlace) {
+        setFailed(null)
+        window.clearTimeout(retryTimer.current)
+        retryCode.current = 0
+      }
       // Nota: antes había aquí un "watchdog" que recargaba sola la página si tardaba
       // más de 14s en cargar. Lo quitamos: interrumpir a mitad de una sesión que está
       // restaurando su estado (WhatsApp, sobre todo, si tiene mucho historial) podía
@@ -115,6 +143,7 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
     el.addEventListener('did-start-navigation', onDidStartNavigation)
     el.addEventListener('render-process-gone', onRenderProcessGone)
     el.addEventListener('ipc-message', onIpcMessage)
+    window.addEventListener('online', onOnline)
 
     registerReload(instance.instanceId, () => el.reload())
 
@@ -130,6 +159,8 @@ function ServiceWebview({ profileId, instance, entry, preloadUrl, visible, onUnr
       el.removeEventListener('did-start-navigation', onDidStartNavigation)
       el.removeEventListener('render-process-gone', onRenderProcessGone)
       el.removeEventListener('ipc-message', onIpcMessage)
+      window.removeEventListener('online', onOnline)
+      window.clearTimeout(retryTimer.current)
       unsubscribeCleared()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

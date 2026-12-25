@@ -361,6 +361,15 @@ export function loadErrorKind(code: number): LoadErrorKind {
   return 'generic'
 }
 
+// Cuánto esperar para volver a cargar una red que no cargó por culpa de la conexión (sin red,
+// servidor caído, al volver de suspensión). null: no es de la conexión y no se reintenta solo.
+export function retryDelayMs(code: number, attempt: number): number | null {
+  const kind = loadErrorKind(code)
+  // -21: la red cambió a mitad de la carga.
+  if (kind !== 'offline' && kind !== 'dns' && kind !== 'refused' && kind !== 'timeout' && code !== -21) return null
+  return [5000, 15_000, 30_000][attempt] ?? 60_000
+}
+
 // Texto comparable sin mayúsculas ni tildes ("Música" se encuentra escribiendo "musica").
 export function foldText(text: string): string {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()

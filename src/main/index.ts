@@ -22,7 +22,7 @@ import { attachContextMenu } from './contextMenu'
 import { attachZoom, changeZoom, onZoomChanged, reapplyZoom } from './zoom'
 import { detectInstalledBrowsers } from './browserDetect'
 import * as updater from './updater'
-import { safeHttpUrl } from './urls'
+import { popupKind, safeHttpUrl } from './urls'
 import { browserShortcutFromInput, setCustomShortcuts, setShortcutsPaused } from './shortcuts'
 import { sanitizedUserAgent } from './userAgent'
 import { getSettings } from './settings'
@@ -60,8 +60,9 @@ function privateWinOf(wc: Electron.WebContents): { id: number; profileId: string
   const info = win ? privateWindows.get(win.id) : undefined
   return win && info ? { id: win.id, ...info } : null
 }
+// Solo a nuestras ventanas: las emergentes de inicio de sesión muestran webs ajenas.
 function broadcast(channel: string, ...args: unknown[]): void {
-  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, ...args)
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && (w === mainWindow || privateWindows.has(w.id))) w.webContents.send(channel, ...args)
 }
 // Cada ventana, ante la interfaz que la dibuja: ventana de la que viene un mensaje.
 const windowOf = (e: { sender: Electron.WebContents }): BrowserWindow | null => BrowserWindow.fromWebContents(e.sender)
@@ -561,10 +562,26 @@ function hookWindow(win: BrowserWindow, isPrivate: boolean): void {
     webContents.on('input-event', (_event, input) => {
       if (GESTURES.has(input.type)) lastGesture = Date.now()
     })
-    webContents.setWindowOpenHandler(({ url, disposition }) => {
-      if (Date.now() - lastGesture < POPUP_GESTURE_MS) sendOpenTab(url, metaForSession(webContents.session), disposition === 'background-tab', win.webContents)
+    webContents.setWindowOpenHandler(({ url, disposition, features }) => {
+      const kind = popupKind(url, disposition, features, Date.now() - lastGesture < POPUP_GESTURE_MS)
+      if (kind === 'window') {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            parent: win,
+            frame: true,
+            transparent: false,
+            autoHideMenuBar: true,
+            backgroundColor: '#ffffff',
+            icon: iconPath(),
+            webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false }
+          }
+        }
+      }
+      if (kind === 'tab') sendOpenTab(url, metaForSession(webContents.session), disposition === 'background-tab', win.webContents)
       return { action: 'deny' }
     })
+    webContents.on('did-create-window', (popup) => hookPopup(popup, webContents.session, win))
     // Los atajos de teclado normales de un navegador (Ctrl+T, Ctrl+W...) los interpreta
     // el renderer — pero un <webview> es un proceso de contenido aparte: si el foco está
     // dentro (escribiendo en WhatsApp, por ejemplo), esas teclas nunca le llegan al
@@ -616,6 +633,25 @@ function hookWindow(win: BrowserWindow, isPrivate: boolean): void {
     // Enlaces externos (p.ej. "abrir en el navegador", oauth de terceros que se sale del flujo) → navegador del sistema.
     const safe = safeHttpUrl(url, true)
     if (safe) void shell.openExternal(safe)
+    return { action: 'deny' }
+  })
+}
+
+// Ventana emergente de una red o pestaña (inicio de sesión). Sin barra de direcciones, el título
+// enseña siempre de qué sitio es. Lo que ella intente abrir va a pestañas.
+function hookPopup(popup: BrowserWindow, ses: Session, ui: BrowserWindow): void {
+  popup.on('page-title-updated', (e, title) => {
+    e.preventDefault()
+    let host = ''
+    try {
+      host = new URL(popup.webContents.getURL()).host
+    } catch {
+      /* about:blank */
+    }
+    popup.setTitle(host ? `${host} — ${title}` : title)
+  })
+  popup.webContents.setWindowOpenHandler(({ url }) => {
+    sendOpenTab(url, metaForSession(ses), false, ui.webContents)
     return { action: 'deny' }
   })
 }
