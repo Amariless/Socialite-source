@@ -1,4 +1,4 @@
-// electron-builder 25 solo apunta el AppImage y el .deb en latest-linux.yml. Sin el .pacman
+// electron-builder 25 solo apuntaba el AppImage y el .deb en latest-linux.yml. Sin el .pacman
 // en esa lista, quien instaló con pacman no tiene qué descargar al actualizarse.
 const { createHash } = require('crypto')
 const { createReadStream, statSync } = require('fs')
