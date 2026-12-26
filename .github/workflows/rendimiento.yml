@@ -1,0 +1,38 @@
+name: Rendimiento en Windows
+
+# Se lanza a mano (Actions → Rendimiento en Windows → Run workflow). Compila la app, la mide
+# con scripts/perf/medir.mjs (redes falsas locales, sin cuentas ni internet) y deja los
+# números en el resumen de la ejecución. No publica ni sube archivos.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --win --dir --publish never
+      - name: Medir (todos los núcleos)
+        run: node scripts/perf/medir.mjs release/win-unpacked/Socialite.exe medidas --arranques=5 --reposo=30
+      - name: Medir (2 núcleos)
+        shell: cmd
+        run: start "" /affinity 3 /b /wait node scripts/perf/medir.mjs release/win-unpacked/Socialite.exe medidas-2n --arranques=5 --reposo=30
+      - name: Resumen
+        if: always()
+        shell: bash
+        run: |
+          for f in medidas/informe.json medidas-2n/informe.json; do
+            [ -f "$f" ] || continue
+            { echo "### $f"; echo '```json'; cat "$f"; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
