@@ -529,13 +529,6 @@ button {
   justify-content: center;
 }
 
-.service-muted-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-}
-
 .sidebar-footer {
   padding: 6px 8px 8px 4px;
 }
@@ -1801,7 +1794,6 @@ select,
   font-weight: 500;
 }
 
-
 /* ---- Diálogo de confirmación ---- */
 .confirm-overlay {
   z-index: 80;
@@ -2499,25 +2491,6 @@ summary:focus-visible {
 .newtab-tile:hover .newtab-tile-pin {
   display: flex;
 }
-.newtab-private {
-  padding-top: 12vh;
-  text-align: center;
-  color: var(--text-secondary);
-}
-.newtab-private svg {
-  color: var(--accent);
-}
-.newtab-private h2 {
-  margin: 12px 0 6px;
-  font-size: 18px;
-  color: var(--text-primary);
-}
-.newtab-private p {
-  margin: 0 auto;
-  max-width: 420px;
-  font-size: 13px;
-  line-height: 1.5;
-}
 .newtab-customize {
   position: absolute;
   right: 18px;
@@ -2738,13 +2711,6 @@ summary:focus-visible {
   color: var(--text-tertiary);
   font-size: 13px;
 }
-.list-group {
-  margin: 14px 10px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-  text-transform: capitalize;
-}
 .list-row {
   display: flex;
   align-items: center;
@@ -2773,12 +2739,6 @@ summary:focus-visible {
   height: 16px;
   color: var(--text-tertiary);
   border-radius: var(--radius-xs);
-}
-.list-row-time {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  color: var(--text-tertiary);
 }
 .list-row-title {
   min-width: 0;

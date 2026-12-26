@@ -57,6 +57,7 @@
     "files": [
       "out/**/*",
       "node_modules/**/*",
+      "!node_modules/**/*.{map,ts,mts,cts,md}",
       "package.json"
     ],
     "extraResources": [
