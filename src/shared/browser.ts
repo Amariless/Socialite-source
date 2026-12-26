@@ -215,20 +215,22 @@ export function displayUrl(url: string): string {
   }
 }
 
-// Con memoria: las sugerencias y los sitios frecuentes preguntan por las mismas miles de
-// direcciones del historial en cada letra y en cada pestaña nueva.
-const hosts = new Map<string, string>()
 export function hostOf(url: string): string {
-  let host = hosts.get(url)
-  if (host !== undefined) return host
   try {
-    host = new URL(url).hostname.replace(/^www\./, '')
+    return new URL(url).hostname.replace(/^www\./, '')
   } catch {
-    host = url
+    return url
   }
-  if (hosts.size >= 20_000) hosts.clear()
-  hosts.set(url, host)
-  return host
+}
+
+// El dominio de un marcador o una visita guardados, recordado: las sugerencias y los sitios
+// frecuentes lo piden para miles de ellos en cada letra y en cada pestaña nueva. Se apoya en
+// la propia entrada, así que se olvida con ella y no guarda nada de lo privado.
+const itemHosts = new WeakMap<object, { url: string; host: string }>()
+export function itemHost(item: { url: string }): string {
+  let saved = itemHosts.get(item)
+  if (saved?.url !== item.url) itemHosts.set(item, (saved = { url: item.url, host: hostOf(item.url) }))
+  return saved.host
 }
 
 // La misma página sin la parte "#…": para no contarla dos veces en el historial.
@@ -278,7 +280,7 @@ export function rankLocal(
     const url = item.url.toLowerCase()
     const title = item.title.toLowerCase()
     if (!terms.every((t) => url.includes(t) || title.includes(t))) return
-    const host = hostOf(item.url).toLowerCase()
+    const host = itemHost(item).toLowerCase()
     let score = base
     if (host.startsWith(terms[0])) score += 40
     else if (url.includes(terms[0])) score += 10

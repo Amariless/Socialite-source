@@ -12,6 +12,7 @@ import {
   parseBookmarksHtml,
   parseSuggestions,
   rankLocal,
+  itemHost,
   resolveInput,
   searchUrl,
   loadErrorKind,
@@ -206,5 +207,15 @@ describe('páginas que no cargan', () => {
 describe('foldText', () => {
   it('ignora mayúsculas y tildes', () => {
     expect(foldText('Música Ñandú')).toBe('musica nandu')
+  })
+})
+
+describe('itemHost', () => {
+  it('recuerda el dominio y lo rehace si cambia la dirección del marcador', () => {
+    const marcador = { url: 'https://www.ejemplo.com/a' }
+    expect(itemHost(marcador)).toBe('ejemplo.com')
+    expect(itemHost(marcador)).toBe('ejemplo.com')
+    marcador.url = 'https://otro.org/b'
+    expect(itemHost(marcador)).toBe('otro.org')
   })
 })

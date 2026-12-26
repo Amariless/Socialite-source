@@ -6,6 +6,7 @@ import { nanoid } from 'nanoid'
 import {
   buildBookmarksHtml,
   hostOf,
+  itemHost,
   isRecordableUrl,
   parseBookmarksHtml,
   rankLocal,
@@ -350,7 +351,7 @@ export function updateVisitTitle(profileId: string, url: string, title: string):
 export function listHistory(profileId: string, query: string, limit: number, host?: string): HistoryEntry[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   return load()
-    .history.filter((h) => h.profileId === profileId && (!host || hostOf(h.url) === host) && terms.every((t) => h.url.toLowerCase().includes(t) || h.title.toLowerCase().includes(t)))
+    .history.filter((h) => h.profileId === profileId && (!host || itemHost(h) === host) && terms.every((t) => h.url.toLowerCase().includes(t) || h.title.toLowerCase().includes(t)))
     .sort((a, b) => b.lastVisit - a.lastVisit)
     .slice(0, limit)
 }
@@ -369,7 +370,7 @@ export function deleteHistory(ids: string[]): HistoryEntry[] {
 // Todo lo de un sitio en un perfil.
 export function deleteHistoryHost(profileId: string, host: string): HistoryEntry[] {
   const ids = load()
-    .history.filter((h) => h.profileId === profileId && hostOf(h.url) === host)
+    .history.filter((h) => h.profileId === profileId && itemHost(h) === host)
     .map((h) => h.id)
   return deleteHistory(ids)
 }
@@ -414,7 +415,7 @@ export function topSites(profileId: string, n: number): HistoryEntry[] {
       .map((x) => x.h)
       // Un acceso por sitio: la página suya que más se usa.
       .filter((h) => {
-        const host = hostOf(h.url)
+        const host = itemHost(h)
         if (seen.has(host)) return false
         seen.add(host)
         return true
