@@ -55,6 +55,12 @@ export default function MainArea(): JSX.Element {
     forceRerender((n) => n + 1)
   }, [])
 
+  // El manejador de una pestaña cerrada la mantenía entera en memoria: se olvida con ella.
+  useEffect(() => {
+    const open = new Set(browserTabs.filter((tab) => !tab.closing).map((tab) => tab.id))
+    for (const id of tabNav.keys()) if (!open.has(id)) tabNav.delete(id)
+  }, [browserTabs])
+
   useEffect(() => {
     window.socialite.getWebviewPreloadPath().then(setPreloadUrl)
   }, [])
