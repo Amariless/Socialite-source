@@ -215,12 +215,20 @@ export function displayUrl(url: string): string {
   }
 }
 
+// Con memoria: las sugerencias y los sitios frecuentes preguntan por las mismas miles de
+// direcciones del historial en cada letra y en cada pestaña nueva.
+const hosts = new Map<string, string>()
 export function hostOf(url: string): string {
+  let host = hosts.get(url)
+  if (host !== undefined) return host
   try {
-    return new URL(url).hostname.replace(/^www\./, '')
+    host = new URL(url).hostname.replace(/^www\./, '')
   } catch {
-    return url
+    host = url
   }
+  if (hosts.size >= 20_000) hosts.clear()
+  hosts.set(url, host)
+  return host
 }
 
 // La misma página sin la parte "#…": para no contarla dos veces en el historial.
