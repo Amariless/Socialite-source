@@ -1,6 +1,6 @@
 {
   "name": "socialite",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Todas tus redes sociales en una sola app, organizadas por perfiles.",
   "desktopName": "socialite.desktop",
   "main": "./out/main/index.js",

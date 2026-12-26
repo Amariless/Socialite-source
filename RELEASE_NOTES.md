@@ -1,13 +1,9 @@
-# Socialite 1.6.2
+# Socialite 1.6.3
 
-## Your data
-- Sessions are no longer erased at start when the settings file is missing. Only the apps you removed are cleaned up.
-- A damaged settings file no longer stops Socialite from opening: it is set aside, the latest good backup is restored and Socialite tells you.
-- Damaged bookmarks and history are set aside instead of being replaced by empty ones.
-- A full disk no longer leaves half a daily backup, and quitting while something is being saved keeps the latest changes.
-- Two downloads with the same name no longer overwrite each other.
+## Faster
+- With History open in a tab, opening and closing tabs no longer drags, and typing in the address bar is much lighter.
+- History, the quick search and Settings open sooner.
 
 ## Fixed
-- "Sign in with…" windows open as real windows, so the sign-in gets back to the app.
-- An app that could not load without a connection tries again on its own.
-- Open tabs are saved while a download is running.
+- Closed tabs are now freed from memory. Before, each one stayed until you quit.
+- Sites you added from your own network (an IP address, a router, a home server) are no longer looked up in Google's icon service.
