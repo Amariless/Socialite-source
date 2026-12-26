@@ -536,7 +536,7 @@ async function main() {
     const antesDeRecoger = await monton()
     await app.enviar('HeapProfiler.collectGarbage')
     await dormir(3000)
-    informe.montonInterfazMB = { sinRecoger: antesDeRecoger, recogido: await monton(), paginasTrasRecoger: memoria(app.pid).paginasMB[0] }
+    informe.montonInterfazMB = { sinRecoger: antesDeRecoger, recogido: await monton(), paginasTrasRecoger: memoria(app.pid).paginasMB[0], nodos: (await metricas(app)).Nodes }
     await app.ev('window.socialite.closeWindow()')
     await dormir(10_000)
     informe.reposoOculta = await reposo(app.pid, REPOSO)
