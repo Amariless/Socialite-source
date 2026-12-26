@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, Trash2, X, EllipsisVertical, Check, Minus, ExternalLink, Link, LayoutGrid, Filter, EyeOff, History as HistoryIcon } from 'lucide-react'
 import { useStore } from '../state/store'
 import { hostOf, type HistoryEntry } from '../../shared/browser'
@@ -11,7 +11,7 @@ const LIMIT = 800
 
 // El historial como pestaña propia: se busca, se filtra por sitio y se borra de uno en uno
 // o por lotes. Con algo marcado, un clic en cualquier parte de una fila marca o desmarca.
-export default function HistoryPage({ profileId, visible }: { profileId: string; visible: boolean }): JSX.Element {
+function HistoryPage({ profileId, visible }: { profileId: string; visible: boolean }): JSX.Element {
   const t = useT()
   const lang = useLang()
   const openNewBrowserTab = useStore((s) => s.openNewBrowserTab)
@@ -68,13 +68,20 @@ export default function HistoryPage({ profileId, visible }: { profileId: string;
 
   const selecting = selected.size > 0
 
+  // Un formateador por idioma: toLocale…String crea uno nuevo en cada llamada y aquí van
+  // cientos de filas.
+  const [dayFormat, timeFormat] = useMemo(
+    () => [new Intl.DateTimeFormat(lang, { weekday: 'long', day: 'numeric', month: 'long' }), new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' })],
+    [lang]
+  )
+
   // --- Agrupar por día ---
   const groups = useMemo(() => {
     const startOfToday = new Date().setHours(0, 0, 0, 0)
     const dayLabel = (ts: number): string => {
       if (ts >= startOfToday) return t('hist.today')
       if (ts >= startOfToday - 86_400_000) return t('hist.yesterday')
-      return new Date(ts).toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' })
+      return dayFormat.format(ts)
     }
     const out: { label: string; items: HistoryEntry[] }[] = []
     for (const e of entries) {
@@ -84,7 +91,7 @@ export default function HistoryPage({ profileId, visible }: { profileId: string;
       else out.push({ label, items: [e] })
     }
     return out
-  }, [entries, lang, t])
+  }, [entries, dayFormat, t])
 
   const order = useMemo(() => entries.map((e) => e.id), [entries])
 
@@ -300,7 +307,7 @@ export default function HistoryPage({ profileId, visible }: { profileId: string;
                       >
                         {on && <Check size={13} />}
                       </button>
-                      <span className="history-time">{new Date(e.lastVisit).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span className="history-time">{timeFormat.format(e.lastVisit)}</span>
                       <Favicon src={favicons.current[h]} className="history-favicon" />
                       <span className="history-title">{e.title || h}</span>
                       <span className="history-host">{h}</span>
@@ -328,3 +335,7 @@ export default function HistoryPage({ profileId, visible }: { profileId: string;
     </div>
   )
 }
+
+// La pestaña sigue montada aunque no se vea: sin memo repintaba sus cientos de filas cada
+// vez que cambiaba cualquier otra pestaña.
+export default memo(HistoryPage)

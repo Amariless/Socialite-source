@@ -3474,6 +3474,9 @@ html.window-flat .app-root {
   align-items: center;
   gap: 12px;
   height: 42px;
+  /* Las filas que no se ven no se maquetan ni se pintan. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
   padding: 0 8px 0 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
