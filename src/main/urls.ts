@@ -23,3 +23,10 @@ export function popupKind(url: string, disposition: string, features: string, re
   if (popup && (url === '' || url === 'about:blank' || safeHttpUrl(url))) return 'window'
   return safeHttpUrl(url) ? 'tab' : 'deny'
 }
+
+// Un nombre o una dirección que solo existe en tu equipo o tu red (intranet, router, servidor
+// casero): ningún servicio de fuera sabe nada de él y no hay por qué contárselo.
+export function isLocalHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '')
+  return !h.includes('.') || /^[\d.]+$/.test(h) || h.startsWith('[') || /\.(local|localhost|lan|internal|home\.arpa|test)$/.test(h)
+}

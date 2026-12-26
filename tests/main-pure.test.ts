@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safeHttpUrl } from '../src/main/urls'
+import { isLocalHost, safeHttpUrl } from '../src/main/urls'
 import { isTrackerUrl } from '../src/main/trackerBlocklist'
 import { browserShortcutFromInput } from '../src/main/shortcuts'
 import { isWithinSchedule } from '../src/main/dndSchedule'
@@ -84,5 +84,12 @@ describe('isWithinSchedule', () => {
     const now = at(1, 12)
     expect(isWithinSchedule({ ...base, dnd: { ...base.dnd, enabled: false }, focusUntil: now.getTime() + 60_000 }, now)).toBe(true)
     expect(isWithinSchedule({ ...base, focusUntil: now.getTime() - 1 }, now)).toBe(false)
+  })
+})
+
+describe('isLocalHost', () => {
+  it('reconoce equipos de tu red y deja pasar los sitios públicos', () => {
+    for (const h of ['localhost', 'nas', '127.0.0.1', '192.168.1.1', '[::1]', 'router.lan', 'impresora.local', 'wiki.internal', 'casa.home.arpa']) expect(isLocalHost(h), h).toBe(true)
+    for (const h of ['web.whatsapp.com', 'mastodon.social', 'local.example.com', 'a.localdomain.org']) expect(isLocalHost(h), h).toBe(false)
   })
 })

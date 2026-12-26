@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFile
 import store from './store'
 import { getCatalogEntry } from '../shared/catalog'
 import type { CatalogService } from '../shared/types'
+import { isLocalHost } from './urls'
 
 // Iconos de las redes, guardados en disco: se descargan al añadir una red (y para las
 // que ya estaban sin icono), se usan sin internet y se borran cuando esa red ya no está
@@ -118,7 +119,8 @@ async function iconLinksFromPage(siteUrl: string): Promise<string[]> {
 
 async function downloadIcon(entry: CatalogService): Promise<Buffer | undefined> {
   const sources: Array<() => Promise<string[]>> = [
-    async () => [`https://www.google.com/s2/favicons?domain=${encodeURIComponent(entry.domain)}&sz=128`],
+    // A Google no se le pregunta por direcciones de tu red: no tiene su icono.
+    async () => (isLocalHost(entry.domain) ? [] : [`https://www.google.com/s2/favicons?domain=${encodeURIComponent(entry.domain)}&sz=128`]),
     async () => iconLinksFromPage(entry.url),
     async () => [new URL('/favicon.ico', entry.url).toString(), new URL('/apple-touch-icon.png', entry.url).toString()]
   ]
